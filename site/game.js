@@ -52,7 +52,7 @@ function LV(n) {
 // ---------------------------------------------------------------- save
 const SAVE_KEY = 'turboLanes.v1';           // guest progress on this device
 const acctKey = uid => 'turboLanes.acct.' + uid; // signed-in player's progress, cached on this device
-const defSave = () => ({ points: 0, owned: ['pebble'], car: 'pebble', circuit: 'meadow', unlocked: {}, stars: {}, best: {}, board: [], name: '', sound: true, music: true, races: 0 });
+const defSave = () => ({ points: 0, owned: ['pebble'], car: 'pebble', circuit: 'meadow', unlocked: {}, stars: {}, best: {}, board: [], name: '', sound: false, music: false, races: 0 });
 const readLocal = k => { try { const s = JSON.parse(localStorage.getItem(k) || 'null'); return s && typeof s === 'object' ? s : null; } catch (e) { return null; } };
 const writeLocal = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { /* storage unavailable */ } };
 const Online = window.TLOnline || { enabled: false, user: null, onChange() {}, pushSave() {} };
