@@ -174,6 +174,29 @@
       };
     },
 
+    // ---- chat (every message is checked by the server; see supabase/migrations/*_safe_chat.sql)
+    async chatStatus(friend) { return must(await sb.rpc('chat_status', { p_friend: friend || null })); },
+    async setBirthMonth(year, month) { return must(await sb.rpc('set_birth_month', { p_year: year, p_month: month })); },
+    async chatWith(friend) { return must(await sb.rpc('chat_with', { p_friend: friend })) || []; },
+    async lobbyChat(lobby) { return must(await sb.rpc('lobby_chat', { p_lobby: lobby })) || []; },
+    async sendPhrase(to, lobby, phrase) { return must(await sb.rpc('send_phrase', { p_to: to || null, p_lobby: lobby || null, p_phrase: phrase })); },
+    async sendChat(to, text) { return must(await sb.rpc('send_chat', { p_to: to, p_text: String(text || '').slice(0, 80) })); },
+    async blockPlayer(id) { must(await sb.rpc('block_player', { p_user: id })); },
+    async unblock(id) { must(await sb.from('blocks').delete().eq('blocker', state.user.id).eq('blocked', id)); },
+    async blocked() { return state.user ? must(await sb.from('blocks').select('blocked, blocked_name').eq('blocker', state.user.id)) || [] : []; },
+    async reportPlayer(id, reason) { must(await sb.rpc('report_player', { p_user: id, p_reason: reason })); },
+    async isAdmin() { try { return !!must(await sb.rpc('is_admin')); } catch (e) { return false; } },
+    async adminReports() { return must(await sb.rpc('admin_reports')) || []; },
+    async adminResolve(id, muteDays) { must(await sb.rpc('admin_resolve', { p_report: id, p_mute_days: muteDays })); },
+    // Listen on a read-only topic the server sends chat to: 'inbox:<my id>' or 'lobbychat:<lobby id>'.
+    async chatChannel(topic, onMsg) {
+      if (!state.user) return { close() {} };
+      try { await sb.realtime.setAuth(); } catch (e) { /* ignore */ }
+      const ch = sb.channel(topic, { config: { private: true } });
+      ch.on('broadcast', { event: 'chat' }, m => { try { onMsg(m.payload || {}); } catch (e) { console.error(e); } }).subscribe();
+      return { close() { try { sb.removeChannel(ch); } catch (e) { /* ignore */ } } };
+    },
+
     // ---- friends
     async friends() {
       const me = state.user && state.user.id; if (!me) return { friends: [], incoming: [], outgoing: [] };

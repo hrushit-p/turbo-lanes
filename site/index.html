@@ -142,6 +142,14 @@ body.touch #h-speed{bottom:124px}
 .pips i.m{outline:2px dashed var(--gold);outline-offset:1px}
 .stats-big{max-width:420px}
 #touch #th{height:44px;font-size:22px}
+.chatlog{background:#f2f4f7;border-radius:14px;padding:8px;max-height:260px;min-height:60px;overflow:auto;margin-top:10px;display:flex;flex-direction:column;gap:6px}
+.cm{display:flex}.cm span{background:#fff;border-radius:14px;padding:6px 12px;font-weight:700;max-width:85%;overflow-wrap:anywhere;user-select:text;-webkit-user-select:text}
+.cm.mine{justify-content:flex-end}.cm.mine span{background:var(--sky);color:#fff}
+.phrases{gap:6px}.chip-b{min-height:38px;padding:6px 12px;font-size:14px;border-radius:999px;background:#eceff3}
+select{font:inherit;font-weight:800;padding:8px 10px;border-radius:12px;border:2px solid #cfd5dc;min-height:44px;background:#fff}
+input[type=text]{user-select:text;-webkit-user-select:text}
+#toast{position:fixed;left:50%;bottom:24px;transform:translate(-50%,20px);background:var(--ink);color:#fff;font-weight:800;padding:10px 18px;border-radius:999px;opacity:0;transition:.25s;z-index:60;pointer-events:none;max-width:90vw}
+#toast.show{opacity:1;transform:translate(-50%,0)}
 @media(prefers-reduced-motion:reduce){.pop{animation-duration:.01s}}
 </style>
 </head>

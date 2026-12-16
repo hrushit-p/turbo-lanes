@@ -193,7 +193,8 @@ function useSave(key, obj) {
 // fromSignUp: a brand-new account starts with this device's guest progress.
 async function syncAccount(fromSignUp) {
   const u = Online.user;
-  if (!u) { useSave(SAVE_KEY, readLocal(SAVE_KEY)); return; }
+  if (!u) { useSave(SAVE_KEY, readLocal(SAVE_KEY)); chatInboxClose(); return; }
+  if (!chat.inbox) chatInboxOpen().catch(e => console.warn('chat inbox', e));
   const key = acctKey(u.id), cached = readLocal(key);
   let remote = null, remoteOk = false;
   try { remote = await Online.loadSave(); remoteOk = true; } catch (e) { console.warn('could not load cloud save', e); }
@@ -1209,7 +1210,7 @@ function showResults() {
   if (classic && Online.user && total > 0) Online.submitScore(cid, n, total, R.car.name).catch(e => console.warn('score upload failed', e));
   const qualifies = classic && total > 0 && (save.board.length < 10 || total > save.board[save.board.length - 1].score);
   R.result = { total, stars, key };
-  if (R.mp) setTimeout(mpStandings, 0);
+  if (R.mp) setTimeout(() => { mpStandings(); lobbyChatDraw(); }, 0);
   Snd.engineOff();
   $('#hud').hidden = true; $('#touch').hidden = true; hideMsg();
   ui(`<div class="panel">
@@ -1223,7 +1224,7 @@ function showResults() {
       ${unlockedNow ? ` Level ${n + 1} unlocked!` : R.place > 3 && unlockedLv(cid) <= n ? ' Finish in the top 3 to unlock the next level.' : ''}
       ${newCars.length ? ` You can now buy ${newCars.map(c => esc(c.name)).join(' and ')} in the Garage!` : ''}</div>${cupHtml}
     ${qualifies ? `<div class="bar" style="margin-top:12px" id="lb-entry"><b>Leaderboard score!</b> <label for="nm" class="muted">Your name</label><input type="text" id="nm" maxlength="12" value="${esc(save.name)}" autocomplete="off"><button class="go" data-act="savebest">Save</button></div>` : ''}
-    ${R.mp ? `<div id="mpres" class="info" style="background:#eef6ff"></div><div class="bar end"><button data-lob="leave">Leave lobby</button><button class="go" data-go="lobby">Back to lobby</button></div></div>`
+    ${R.mp ? `<div id="mpres" class="info" style="background:#eef6ff"></div><div id="lobchat" class="chatlog" style="max-height:110px;margin-top:8px"></div>${phraseBar('lobphrase')}<div class="bar end"><button data-lob="leave">Leave lobby</button><button class="go" data-go="lobby">Back to lobby</button></div></div>`
     : R.cup ? `<div class="bar end"><button data-go="title">Menu</button><button data-go="garage">Garage</button>${save.cupRun ? `<button class="go" data-act="cupnext">Next race</button>` : `<button class="go" data-go="cups">Cups</button>`}</div></div>`
     : `<div class="bar end"><button data-go="title">Menu</button><button data-go="garage">Garage</button><button data-act="retry">Race again</button>
     ${classic && n < MAXLV && unlockedLv(cid) > n ? `<button class="go" data-act="next">Next level</button>` : ''}</div></div>`}`);
@@ -1387,10 +1388,14 @@ function show(screen) {
         <input type="text" id="fu" maxlength="16" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="username"><button type="submit" class="go">Send request</button></form>
       <p id="ferr" class="err" role="status"></p>
       <div id="flist"><p class="muted">Loading…</p></div>
-      <div class="bar end"><button data-act="signout">Sign out</button><button data-act="delacct" style="color:#b5160e">Delete account</button><div class="spacer"></div><button data-go="board">Leaderboard</button><button data-go="title">Back</button></div></div>`);
+      <div class="bar end"><button data-act="signout">Sign out</button><button data-act="delacct" style="color:#b5160e">Delete account</button><div class="spacer"></div>${chat.admin ? '<button data-go="admin">⚑ Reports</button>' : ''}<button data-go="board">Leaderboard</button><button data-go="title">Back</button></div></div>`);
     loadFriends();
   } else if (screen === 'lobby') {
     showLobby();
+  } else if (screen === 'chat') {
+    showChat();
+  } else if (screen === 'admin') {
+    showAdmin();
   } else if (screen === 'help') {
     ui(`<div class="panel help" style="max-width:720px"><h2>How to play</h2>
       <ul><li>Your car drives itself. Switch lanes with <kbd>←</kbd> <kbd>→</kbd> or <kbd>A</kbd> <kbd>D</kbd>. On a phone or tablet, tap the arrow buttons or the left/right side of the screen.</li>
@@ -1400,6 +1405,7 @@ function show(screen) {
       <h3>Championship</h3><ul><li>Each cup is four races on different circuits. Every race gives points: 10, 7, 5 or 3.</li><li>Finish the cup in the top 3 overall for a trophy and bonus points. Any trophy opens the next cup.</li><li>The ★ cup rival is a bit quicker than the others. Beat them!</li></ul>
       <h3>Elimination</h3><ul><li>Every time the leading car finishes a lap, the car in last place is knocked out.</li><li>Keep out of last place! A red warning shows when you are last. Be the last car racing to win.</li><li>Stars and level unlocks come from Race mode.</li></ul>
       <h3>Race friends</h3><ul><li>Sign in, open <b>Race friends</b> and start a lobby. Invite up to 3 friends. Only people on your friends list can be invited.</li><li>The host picks the track. With <b>Equal cars</b> on, everyone drives the same speed and car specials are off, so the best driver wins.</li><li>Friends' cars are see-through: you can't crash into each other, so nobody can block you. Everyone gets the same obstacles.</li><li>A friend race can't be paused, because your friends are still racing.</li></ul>
+      <h3>Chat</h3><ul><li>Everyone can send quick messages like "Good race!" to friends and in lobbies.</li><li>Typed chat is only with your friends, and only when you are both 12 or older. You enter your birthday once and can't change it.</li><li>Chat blocks numbers, links, other apps, personal stuff and bad words. Messages disappear after 7 days.</li><li>If someone is mean or makes you feel unsafe, press <b>⚑ Report</b>. They get blocked straight away. Tell a grown-up too.</li></ul>
       <h3>Track modifiers</h3><ul>${MODS.map(m => `<li><b>${m.icon} ${esc(m.name)}</b>: ${esc(m.blurb)} Unlocks at ${m.stars} ★ on a circuit.</li>`).join('')}<li>Each modifier adds 10% to your points. Night and Rain give you a little extra time to react.</li></ul>
       <h3>Power-ups</h3><ul><li><b style="color:#ff7a00">Turbo</b>: a burst of speed. You smash through anything for 3 seconds.</li><li><b style="color:#0aa6dd">Shield</b>: blocks your next crash.</li><li><b style="color:#ff2d55">Magnet</b>: pulls in coins from every lane for 8 seconds.</li></ul>
       <h3>Car specials</h3><ul>${CARS.map(c => `<li><b>${esc(c.name)} · ${esc(c.perk)}</b>: ${esc(c.perkTxt)}</li>`).join('')}</ul>
@@ -1423,6 +1429,7 @@ async function lobbyOpen(id) {
   if (lob.id === id && lob.ch) return lobbyRefresh();
   lobbyClose();
   lob.id = id; lob.st = null; lob.here = new Set(); lob.friends = null; lob.err = '';
+  lobbyChatOpen(id).catch(e => console.warn('lobby chat', e));
   try {
     lob.ch = await Online.lobbyChannel(id, {
       msg: lobbyMsg,
@@ -1432,7 +1439,7 @@ async function lobbyOpen(id) {
   } catch (e) { lob.err = e.message; }
   await lobbyRefresh();
 }
-function lobbyClose() { if (lob.ch) lob.ch.close(); lob.ch = null; lob.id = null; lob.st = null; lob.here = new Set(); }
+function lobbyClose() { lobbyChatClose(); if (lob.ch) lob.ch.close(); lob.ch = null; lob.id = null; lob.st = null; lob.here = new Set(); }
 async function lobbyLeave() {
   const id = lob.id; lobbyClose();
   if (id) { try { await Online.leaveLobby(id); } catch (e) { console.warn(e); } }
@@ -1545,10 +1552,13 @@ function showLobby() {
     <div class="info"><b>${esc(c.name)}</b> · Level ${st.level} · ${LV(st.level).laps} laps${mods.map(m => ' · ' + modDef(m).icon + ' ' + modDef(m).name).join('')}<br>
       <span class="muted">${st.equal ? 'Equal cars: everyone drives the same speed and car specials are off, so the best driver wins.' : 'Everyone drives their own car with its own speed and special.'}</span>${trackHtml}</div>
     <h3>Players (${joined.length}/4)</h3><ul class="flist">${st.members.map(m => `<li><b>${esc(m.username)}</b>${m.id === st.host ? ' 👑' : ''}${m.id === me ? ' <span class="muted">(you)</span>' : ''}<span class="spacer"></span>
+      ${m.id !== me && m.state === 'joined' ? `<button data-lobrep="${m.id}" data-name="${esc(m.username)}" title="Report or block" aria-label="Report ${esc(m.username)}" style="min-height:34px;padding:4px 10px;color:#b5160e">⚑</button>` : ''}
       ${m.state === 'invited' ? '<span class="muted">invited…</span>' : m.id === me || lob.here.has(m.id) ? '<span style="color:#11803a;font-weight:900">● here</span>' : '<span class="muted">● away</span>'}</li>`).join('')}</ul>
     ${host ? `<h3>Invite friends</h3>${lob.friends && lob.friends.length ? `<div class="bar">${lob.friends.filter(f => !inLobby.has(f.id)).map(f => `<button data-lobinv="${f.id}" ${canInvite ? '' : 'disabled'}>+ ${esc(f.username)}</button>`).join('') || '<span class="muted">All your friends are invited.</span>'}</div>` : '<p class="muted">Add friends on the Friends screen first.</p>'}` : ''}
+    <h3>Lobby chat</h3><div id="lobchat" class="chatlog" style="max-height:150px"></div>${phraseBar('lobphrase')}
     <div class="bar end"><button data-lob="leave">Leave lobby</button><button data-go="title">Menu</button><div class="spacer"></div>
       ${host ? `<button class="go" data-lob="start" ${here.length >= 2 && !lob.busy ? '' : 'disabled'}>${here.length >= 2 ? 'Start race' : 'Waiting for friends…'}</button>` : '<b class="muted">Waiting for the host to start…</b>'}</div></div>`);
+  lobbyChatDraw();
 }
 async function lobbyAction(b) {
   const st = lob.st, err = m => { lob.err = m; lobbyRedraw(); };
@@ -1589,6 +1599,131 @@ async function loadRaceInvites() {
     const inv = l.filter(x => x.state === 'invited'), mine = l.find(x => x.state === 'joined');
     box.innerHTML = inv.length ? `<button class="go" data-go="lobby">🏁 ${esc(inv[0].host_name)} invited you to race!</button>` : mine ? `<button data-go="lobby">🏁 Back to ${esc(mine.host_name)}'s lobby</button>` : '';
   } catch (e) { /* offline */ }
+}
+
+// ---------------------------------------------------------------- chat
+// Quick messages (a fixed list) work for everyone. Typed chat is only between two friends who are both 12
+// or older, by the birthday they entered once. The server checks every message (see the safe_chat migration).
+const CHAT_PHRASES = { hi: 'Hi! 👋', gg: 'Good game!', goodrace: 'Good race!', rematch: 'Rematch?', ready: "I'm ready!", wait: 'Wait for me!', go: "Let's go! 🏁",
+  nice: 'Nice driving!', wow: 'Wow! 😮', lol: 'Haha 😂', oops: 'Oops! 😅', thanks: 'Thanks!', bye: 'Bye! 👋', close: 'So close!', again: 'One more race?',
+  fire: '🔥', trophy: '🏆', thumbs: '👍', car: '🏎️', party: '🎉' };
+const REPORT_REASONS = [['mean', 'Being mean to me'], ['rude', 'Rude or bad words'], ['personal', 'Asking for personal stuff (where I live, photos, other apps)'], ['scary', 'Made me feel scared or upset'], ['other', 'Something else']];
+const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+const chat = { with: null, log: [], status: null, err: '', inbox: null, unread: new Set(), admin: false, blocked: null, report: null, lobLog: [], lobCh: null };
+const chatText = m => m.kind === 'phrase' ? (CHAT_PHRASES[m.body] || '…') : String(m.body || '');
+const phraseBar = (attr, small) => `<div class="bar phrases" style="margin-top:8px">${Object.entries(CHAT_PHRASES).map(([k, v]) => `<button class="${small ? 'chip-b' : 'chip-b'}" data-${attr}="${k}">${esc(v)}</button>`).join('')}</div>`;
+function toast(t) {
+  let d = $('#toast'); if (!d) { d = document.createElement('div'); d.id = 'toast'; document.body.appendChild(d); }
+  d.textContent = t; d.classList.add('show'); clearTimeout(toast.t); toast.t = setTimeout(() => d.classList.remove('show'), 3500);
+}
+// your inbox: new messages from friends arrive here while you are signed in
+async function chatInboxOpen() {
+  chatInboxClose(); if (!Online.user) return;
+  chat.admin = await Online.isAdmin();
+  chat.inbox = await Online.chatChannel('inbox:' + Online.user.id, m => {
+    const other = m.from === Online.user.id ? m.to : m.from;
+    if (chat.with && other === chat.with.id) { if (!chat.log.some(x => x.id === m.id)) chat.log.push(m); if (mode === 'menu' && view.screen === 'chat') chatDrawLog(); return; }
+    if (m.from !== Online.user.id) { chat.unread.add(m.from); if (mode === 'menu') { toast('💬 ' + (m.from_name || 'A friend') + ': ' + chatText(m)); if (view.screen === 'friends') loadFriends(); } }
+  });
+}
+function chatInboxClose() { if (chat.inbox) chat.inbox.close(); chat.inbox = null; chat.unread.clear(); chat.admin = false; }
+async function chatOpen(id, name) {
+  chat.with = { id, name }; chat.log = []; chat.status = null; chat.err = ''; chat.unread.delete(id); chat.report = null;
+  show('chat');
+  try {
+    const [st, log] = await Promise.all([Online.chatStatus(id), Online.chatWith(id)]);
+    if (!chat.with || chat.with.id !== id) return;
+    chat.status = st; chat.log = log;
+  } catch (e) { chat.err = e.message; }
+  if (mode === 'menu' && view.screen === 'chat') show('chat');
+}
+function chatDrawLog() {
+  const box = $('#chatlog'); if (!box) return;
+  const me = Online.user && Online.user.id;
+  box.innerHTML = chat.log.length ? chat.log.map(m => `<div class="cm ${m.from === me ? 'mine' : ''}"><span>${esc(chatText(m))}</span></div>`).join('')
+    : `<p class="muted" style="text-align:center">No messages yet. Say hi!</p>`;
+  box.scrollTop = box.scrollHeight;
+}
+function showChat() {
+  const w = chat.with; if (!w || !Online.user) { show('friends'); return; }
+  setMenuScene(save.circuit, save.car, 'orbit');
+  if (chat.report) { // pick a reason
+    ui(`<div class="panel" style="max-width:520px"><h2>Report ${esc(chat.report.name)}</h2>
+      <p style="font-weight:700">What happened? A grown-up will look at it. ${esc(chat.report.name)} will be blocked, so they can't message you, race with you or add you again.</p>
+      <div class="bar" style="flex-direction:column;align-items:stretch">${REPORT_REASONS.map(([k, v]) => `<button data-report="${k}">${esc(v)}</button>`).join('')}</div>
+      <p class="muted" style="font-weight:700">If anything online makes you feel unsafe, tell a grown-up you trust straight away.</p>
+      <p id="cerr" class="err" role="status">${esc(chat.err)}</p>
+      <div class="bar end"><button data-act="reportcancel">Cancel</button></div></div>`);
+    return;
+  }
+  const st = chat.status;
+  let typed = '';
+  if (!st) typed = '<p class="muted">Loading…</p>';
+  else if (st.muted_until) typed = `<p class="muted" style="font-weight:700">Your chat is switched off until ${esc(new Date(st.muted_until).toLocaleDateString())}.</p>`;
+  else if (!st.age_set) {
+    const y = new Date().getFullYear();
+    typed = `<div class="info"><b>Typed chat is for players aged 12 and older.</b> Tell us your birthday to check. <b>You can only do this once</b>, so be honest!
+      <div class="bar" style="margin-top:8px"><label for="bm" class="muted">Month</label><select id="bm"><option value="">Pick…</option>${MONTHS.map((m, i) => `<option value="${i + 1}">${m}</option>`).join('')}</select>
+      <label for="by" class="muted">Year</label><select id="by"><option value="">Pick…</option>${Array.from({ length: 30 }, (_, i) => y - 4 - i).map(v => `<option value="${v}">${v}</option>`).join('')}</select>
+      <button data-act="setage">Save my birthday</button></div></div>`;
+  } else if (!st.me_typed) typed = `<p class="muted" style="font-weight:700">Typed chat unlocks when you turn 12. Until then, send quick messages!</p>`;
+  else if (!st.friend_typed) typed = `<p class="muted" style="font-weight:700">${esc(w.name)} can't use typed chat yet, so send quick messages.</p>`;
+  else typed = `<form id="chatf" class="bar" style="margin-top:8px"><input type="text" id="ct" maxlength="80" autocomplete="off" placeholder="Type a message" style="flex:1;width:auto"><button type="submit" class="go">Send</button></form>
+    <p class="muted" style="margin:4px 0 0;font-size:13px;font-weight:700">Be kind. No numbers, links, other apps or personal stuff.</p>`;
+  ui(`<div class="panel" style="max-width:640px"><div class="bar"><h2 style="margin:0">💬 ${esc(w.name)}</h2><div class="spacer"></div>
+      <button data-act="block" style="color:#b5160e">Block</button><button data-act="reportopen" style="color:#b5160e">⚑ Report</button></div>
+    <div id="chatlog" class="chatlog"></div>
+    ${phraseBar('phrase')}
+    ${typed}
+    <p id="cerr" class="err" role="status">${esc(chat.err)}</p>
+    <div class="bar end"><button data-go="friends">Back</button></div></div>`);
+  chatDrawLog();
+}
+async function chatSend(fn) {
+  chat.err = ''; const e = $('#cerr'); if (e) e.textContent = '';
+  try { const m = await fn(); if (m && !chat.log.some(x => x.id === m.id)) { chat.log.push(m); chatDrawLog(); } return true; }
+  catch (x) { chat.err = x.message; if ($('#cerr')) $('#cerr').textContent = x.message; return false; }
+}
+// lobby chat: quick messages only, for everyone in the lobby
+async function lobbyChatOpen(id) {
+  lobbyChatClose(); chat.lobLog = [];
+  chat.lobCh = await Online.chatChannel('lobbychat:' + id, m => {
+    if (m.lobby !== lob.id || chat.lobLog.some(x => x.id === m.id)) return;
+    if (chatBlockedIds().has(m.from)) return;
+    chat.lobLog.push(m); chat.lobLog = chat.lobLog.slice(-30); lobbyChatDraw();
+    if (race && race.mp && race.state === 'race' && m.from !== lobMe()) popup((m.from_name || '') + ': ' + chatText(m));
+  });
+  try { chat.lobLog = await Online.lobbyChat(id); } catch (e) { /* ignore */ }
+  lobbyChatDraw();
+}
+function lobbyChatClose() { if (chat.lobCh) chat.lobCh.close(); chat.lobCh = null; chat.lobLog = []; }
+const chatBlockedIds = () => new Set((chat.blocked || []).map(b => b.blocked));
+function lobbyChatDraw() {
+  const box = $('#lobchat'); if (!box) return;
+  const me = lobMe();
+  box.innerHTML = chat.lobLog.length ? chat.lobLog.slice(-8).map(m => `<div class="cm ${m.from === me ? 'mine' : ''}"><span><b>${esc(m.from_name || '')}</b> ${esc(chatText(m))}</span></div>`).join('')
+    : '<p class="muted" style="text-align:center;margin:4px">Send a quick message to the lobby!</p>';
+  box.scrollTop = box.scrollHeight;
+}
+async function lobbyPhrase(k, b) {
+  if (!lob.id) return;
+  b.disabled = true;
+  try { const m = await Online.sendPhrase(null, lob.id, k); if (!chat.lobLog.some(x => x.id === m.id)) { chat.lobLog.push(m); lobbyChatDraw(); } }
+  catch (x) { toast(x.message); }
+  setTimeout(() => { b.disabled = false; }, 800);
+}
+async function showAdmin() {
+  setMenuScene(save.circuit, save.car, 'orbit');
+  ui(`<div class="panel"><h2>Reports</h2><p class="muted" style="font-weight:700;margin:0">Only admins can see this page. Reported players are already blocked by the player who reported them.</p><div id="reps"><p class="muted">Loading…</p></div>
+    <div class="bar end"><button data-go="friends">Back</button></div></div>`);
+  try {
+    const rows = await Online.adminReports(); if (!$('#reps')) return;
+    $('#reps').innerHTML = rows.length ? rows.map(r => `<div class="info" style="${r.status === 'open' ? 'background:#fff4d6' : ''}">
+      <b>${esc(r.reported_name)}</b> reported by <b>${esc(r.reporter_name)}</b> · ${esc((REPORT_REASONS.find(x => x[0] === r.reason) || [, r.reason])[1])} · ${esc(new Date(r.created_at).toLocaleString())} · <i>${esc(r.status)}</i>
+      <div class="chatlog" style="max-height:180px;margin-top:6px">${(r.context || []).map(m => `<div class="cm"><span><b>${esc(m.from)}</b> ${esc(chatText(m))} <small class="muted">${esc(m.where)}</small></span></div>`).join('') || '<p class="muted">No messages.</p>'}</div>
+      ${r.status === 'open' ? `<div class="bar" style="margin-top:6px"><button data-adm="${r.id}" data-days="0">Dismiss</button><button data-adm="${r.id}" data-days="7">Switch off their chat for 7 days</button><button data-adm="${r.id}" data-days="3650" style="color:#b5160e">Switch off their chat for good</button></div>` : ''}</div>`).join('')
+      : '<p class="muted">No reports. 🎉</p>';
+  } catch (e) { if ($('#reps')) $('#reps').innerHTML = `<p class="err">${esc(e.message)}</p>`; }
 }
 
 // ---------------------------------------------------------------- online (accounts, friends)
@@ -1641,11 +1776,13 @@ async function loadFastestLaps() {
 async function loadFriends() {
   const box = $('#flist'); if (!box) return;
   try {
-    const f = await Online.friends(); if (!$('#flist')) return;
+    const [f, bl] = await Promise.all([Online.friends(), Online.blocked().catch(() => [])]); if (!$('#flist')) return;
+    chat.blocked = bl;
     const row = (p, btns) => `<li><b>${esc(p.username)}</b><span class="spacer"></span>${btns}</li>`;
     box.innerHTML = (f.incoming.length ? `<h3>Friend requests</h3><ul class="flist">${f.incoming.map(p => row(p, `<button class="go" data-accept="${p.id}">Accept</button><button data-remove="${p.id}">No thanks</button>`)).join('')}</ul>` : '')
-      + `<h3>Your friends</h3>${f.friends.length ? `<ul class="flist">${f.friends.map(p => row(p, `<button data-remove="${p.id}" data-confirm="Remove ${esc(p.username)} as a friend?">Remove</button>`)).join('')}</ul>` : '<p class="muted">No friends yet. Ask a friend for their username and send them a request!</p>'}`
-      + (f.outgoing.length ? `<h3>Waiting for them to accept</h3><ul class="flist">${f.outgoing.map(p => row(p, `<button data-remove="${p.id}">Cancel</button>`)).join('')}</ul>` : '');
+      + `<h3>Your friends</h3>${f.friends.length ? `<ul class="flist">${f.friends.map(p => row(p, `<button class="${chat.unread.has(p.id) ? 'go' : ''}" data-chat="${p.id}" data-name="${esc(p.username)}">💬 Chat${chat.unread.has(p.id) ? ' (new)' : ''}</button><button data-remove="${p.id}" data-confirm="Remove ${esc(p.username)} as a friend?">Remove</button>`)).join('')}</ul>` : '<p class="muted">No friends yet. Ask a friend for their username and send them a request!</p>'}`
+      + (f.outgoing.length ? `<h3>Waiting for them to accept</h3><ul class="flist">${f.outgoing.map(p => row(p, `<button data-remove="${p.id}">Cancel</button>`)).join('')}</ul>` : '')
+      + (bl.length ? `<h3>Blocked</h3><ul class="flist">${bl.map(b => row({ username: b.blocked_name || '?' }, `<button data-unblock="${b.blocked}" data-confirm="1">Unblock</button>`)).join('')}</ul>` : '');
   } catch (e) { if ($('#flist')) box.innerHTML = `<p class="err">${esc(e.message)}</p>`; }
 }
 let confirmArm = null; // two-tap confirm for risky buttons, so no browser dialogs
@@ -1665,6 +1802,11 @@ $('#ui').addEventListener('submit', async e => {
       if (up) await Online.signUp(u, pw); else await Online.signIn(u, pw);
       await syncAccount(up); show('title');
     } catch (x) { err.textContent = x.message; btn.disabled = false; }
+  } else if (f.id === 'chatf') {
+    const inp = $('#ct'), t = inp.value; if (!t.trim()) return;
+    btn.disabled = true;
+    if (await chatSend(() => Online.sendChat(chat.with.id, t))) inp.value = '';
+    btn.disabled = false; inp.focus();
   } else if (f.id === 'addf') {
     const msg = $('#ferr'), u = $('#fu').value;
     btn.disabled = true; msg.className = 'err'; msg.textContent = '';
@@ -1712,6 +1854,18 @@ $('#ui').addEventListener('click', async e => {
   Snd.init();
   const b = e.target.closest('button'); if (!b) return;
   if (b.dataset.lob || b.dataset.lobjoin || b.dataset.lobopen || b.dataset.lobno || b.dataset.lobinv || b.dataset.lobcirc || b.dataset.loblv || b.dataset.lobmod) { lobbyAction(b); return; }
+  if (b.dataset.chat) { chatOpen(b.dataset.chat, b.dataset.name); return; }
+  if (b.dataset.phrase) { const k = b.dataset.phrase; b.disabled = true; chatSend(() => Online.sendPhrase(chat.with.id, null, k)).then(() => setTimeout(() => { b.disabled = false; }, 800)); return; }
+  if (b.dataset.lobphrase) { lobbyPhrase(b.dataset.lobphrase, b); return; }
+  if (b.dataset.lobrep) { chat.with = { id: b.dataset.lobrep, name: b.dataset.name }; chat.report = { id: b.dataset.lobrep, name: b.dataset.name, back: 'lobby' }; chat.err = ''; show('chat'); return; }
+  if (b.dataset.report) {
+    const r = chat.report; if (!r) return; b.disabled = true;
+    try { await Online.reportPlayer(r.id, b.dataset.report); chat.report = null; chat.with = null; chat.blocked = null; toast(`Thanks for telling us. ${r.name} is blocked now.`); if (r.back === 'lobby') { await lobbyRefresh(); show('lobby'); } else show('friends'); }
+    catch (x) { chat.err = x.message; b.disabled = false; if ($('#cerr')) $('#cerr').textContent = x.message; }
+    return;
+  }
+  if (b.dataset.unblock) { if (!armed(b, 'Tap again to unblock')) return; b.disabled = true; Online.unblock(b.dataset.unblock).then(loadFriends, x => { $('#ferr').textContent = x.message; b.disabled = false; }); return; }
+  if (b.dataset.adm) { b.disabled = true; Online.adminResolve(+b.dataset.adm, +b.dataset.days).then(showAdmin, x => { toast(x.message); b.disabled = false; }); return; }
   if (b.dataset.accept) { b.disabled = true; Online.accept(b.dataset.accept).then(loadFriends, x => { $('#ferr').textContent = x.message; b.disabled = false; }); return; }
   if (b.dataset.remove) { if (b.dataset.confirm && !armed(b, 'Tap again to remove')) return; b.disabled = true; Online.remove(b.dataset.remove).then(loadFriends, x => { $('#ferr').textContent = x.message; b.disabled = false; }); return; }
   if (b.dataset.go) { if (b.dataset.go === 'garage') { view.garageSel = save.car; view.gtab = 'cars'; } if (b.dataset.go === 'circuit') view.circuit = save.circuit; show(b.dataset.go); return; }
@@ -1750,6 +1904,20 @@ $('#ui').addEventListener('click', async e => {
   else if (a === 'retry') { const R = race; if (R) startRace(R.c.id, R.lv.n, { ...R.cfg, ...(R.tt ? ghostOpts(R.key) : {}) }); }
   else if (a === 'next') { const R = race; view.level = R.lv.n + 1; startRace(R.c.id, R.lv.n + 1, R.cfg); }
   else if (a === 'resume') resume();
+  else if (a === 'reportopen') { chat.report = { id: chat.with.id, name: chat.with.name, back: 'friends' }; chat.err = ''; show('chat'); }
+  else if (a === 'reportcancel') { const back = chat.report && chat.report.back; chat.report = null; chat.err = ''; if (back === 'lobby') { chat.with = null; show('lobby'); } else show('chat'); }
+  else if (a === 'block') {
+    if (!armed(b, `Tap again to block ${chat.with.name}`)) return;
+    b.disabled = true;
+    try { await Online.blockPlayer(chat.with.id); toast(`${chat.with.name} is blocked.`); chat.with = null; chat.blocked = null; show('friends'); } catch (x) { chat.err = x.message; $('#cerr').textContent = x.message; b.disabled = false; }
+  }
+  else if (a === 'setage') {
+    const y = +$('#by').value, m = +$('#bm').value;
+    if (!y || !m) { $('#cerr').textContent = 'Pick the month and the year you were born.'; return; }
+    if (!armed(b, `Tap again: ${MONTHS[m - 1]} ${y}?`)) return;
+    b.disabled = true;
+    try { await Online.setBirthMonth(y, m); chat.status = await Online.chatStatus(chat.with.id); show('chat'); } catch (x) { chat.err = x.message; $('#cerr').textContent = x.message; b.disabled = false; }
+  }
   else if (a === 'mpkeep') ui('');
   else if (a === 'cupnext') { if (save.cupRun) startCupRace(save.cupRun.id); }
   else if (a === 'signin' || a === 'signup') { view.authMode = a === 'signup' ? 'up' : 'in'; show('account'); }
