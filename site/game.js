@@ -61,6 +61,7 @@ const modeDef = id => MODES.find(m => m.id === id) || MODES[0];
 const TT_LAPS = 3, GHOST_STEP = 2;            // ghosts record the car every 2 m of track
 const TT_GEN_SPEED = 1.25, TT_GEN_LANE = 0.25; // time-trial layouts are made for the fastest car with the slowest steering, so they are fair for every car
 const trackKey = (cid, n) => cid + '.l' + n;
+const trackLabel = key => { const [cid, l, ...mods] = String(key).split('.'), c = CIRCUITS.find(x => x.id === cid); return (c ? c.name : cid) + ' · Level ' + String(l).slice(1) + mods.map(m => ' · ' + m[0].toUpperCase() + m.slice(1)).join(''); };
 // medal times for one lap, from Pebble's flat-out lap time at the level's speed: [bronze, silver, gold] in seconds
 const ttTargets = (L, lv) => { const ref = L / lv.speed; return [ref * 1.18, ref * 1.06, ref * 0.98]; };
 const MEDALS = ['', '🥉', '🥈', '🥇'], MEDAL_NAMES = ['No medal', 'Bronze', 'Silver', 'Gold'];
@@ -667,7 +668,9 @@ function startRace(cid, n, opts = {}) {
   // ghosts: your best lap here (and, later, friends' laps passed in opts.ghosts)
   const ghosts = [];
   if (tt) {
-    const mine = loadGhosts()[key], dec = mine && decodeGhost(mine.data);
+    let mine = loadGhosts()[key];
+    if (opts.myCloud && (!mine || opts.myCloud.ms < mine.ms)) { mine = opts.myCloud; storeGhost(key, mine); } // best lap from another device
+    const dec = mine && decodeGhost(mine.data);
     ghosts.push(mkGhost({ name: 'Your best', car: mine ? mine.car : car.id, lap: mine ? mine.ms / 1000 : 0, me: true }, dec));
     for (const g of opts.ghosts || []) { const d = decodeGhost(g.data); if (d) ghosts.push(mkGhost(g, d)); }
   }
@@ -687,8 +690,17 @@ function mkGhost(info, dec) {
   const m = makeCar(carDef(info.car), true);
   for (const mt of m.userData.mats) { mt.transparent = true; mt.opacity = info.me ? .38 : .45; mt.depthWrite = false; }
   m.children.forEach(ch => { if (ch !== m.userData.tilt) ch.visible = false; }); // no shadow blob
+  if (!info.me) m.userData.tilt.add(nameTag(info.name));
   m.visible = false; dyn.add(m);
   return { ...info, m, dec, i: 0 };
+}
+function nameTag(text) {
+  const c = document.createElement('canvas'); c.width = 256; c.height = 64; const x = c.getContext('2d');
+  x.font = 'bold 34px Nunito, sans-serif'; const w = Math.min(248, x.measureText(text).width + 28);
+  x.fillStyle = 'rgba(10,12,18,.7)'; x.beginPath(); x.roundRect ? x.roundRect(128 - w / 2, 6, w, 52, 26) : x.rect(128 - w / 2, 6, w, 52); x.fill();
+  x.fillStyle = '#fff'; x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillText(text, 128, 33, 230);
+  const sp = new T.Sprite(new T.SpriteMaterial({ map: new T.CanvasTexture(c), transparent: true, depthWrite: false }));
+  sp.material.userData.own = true; sp.scale.set(6, 1.5, 1); sp.position.y = 3.8; return sp;
 }
 // time a ghost took to reach a distance into its lap (Infinity if it never got there)
 function ghostTimeAt(dec, lapPos) {
@@ -738,7 +750,9 @@ function lapDone(R, boundary) {
   if (rec.ts.length > 10 && (!me.dec || lt < me.lap)) {
     if (me.dec) popup('New best lap!');
     me.dec = rec; me.lap = lt; me.car = R.car.id;
-    storeGhost(R.key, { ms: Math.round(lt * 1000), car: R.car.id, data: encodeGhost(rec.ts, rec.ds), at: Date.now() });
+    const gd = { ms: Math.round(lt * 1000), car: R.car.id, data: encodeGhost(rec.ts, rec.ds), at: Date.now() };
+    storeGhost(R.key, gd);
+    if (Online.user) Online.submitGhost(R.key, gd.ms, gd.car, gd.data).catch(e => console.warn('ghost upload failed', e));
     const tg = ttTargets(track.L, R.lv), rec2 = save.tt[R.key] || {};
     save.tt[R.key] = { best: Math.round(lt * 1000), medal: Math.max(rec2.medal || 0, medalFor(lt, tg)) }; persist();
   }
@@ -989,6 +1003,7 @@ function showTTResults() {
     ${[3, 2, 1].map(m => `<tr class="muted"><td>${MEDALS[m]} ${MEDAL_NAMES[m]} lap</td><td class="n">${best <= tg[m - 1] ? '✔ ' : ''}${fmtLap(tg[m - 1])}</td></tr>`).join('')}
     <tr class="total"><td>Points</td><td class="n">${fmtN(total)}</td></tr></tbody></table>
     <div class="info">${newRec ? `New record on this level! ${R.prevBest ? 'Your ghost is now even faster.' : 'Race again to chase your ghost.'}` : `Your record is still ${fmtLap((save.tt[R.key].best || 0) / 1000)}.`} You earned <b>${fmtN(total)}</b> points. Wallet: <b>${fmtN(save.points)}</b>.
+      ${R.ghosts.filter(g => !g.me).map(g => best < g.lap ? ` You beat <b>${esc(g.name)}</b>'s ghost!` : ` <b>${esc(g.name)}</b>'s ghost was ${(best - g.lap).toFixed(2)}s faster.`).join('')}
       ${medal < 3 ? ` Tip: crashes cost lots of time, and Turbos and the Bubble Shield help you go faster.` : ''}</div>
     <div class="bar end"><button data-go="title">Menu</button><button data-go="circuit">Pick a track</button><button class="go" data-act="retry">Try again</button>
     ${n < MAXLV && unlockedLv(R.c.id) > n ? `<button data-act="next">Next level</button>` : ''}</div></div>`);
@@ -1061,8 +1076,10 @@ function show(screen) {
       <div class="levels">${Array.from({ length: MAXLV }, (_, i) => i + 1).map(n => `<button class="lv ${n === view.level ? 'on' : ''}" data-lv="${n}" ${n > ul ? 'disabled aria-label="Locked"' : ''}><b>${n > ul ? '🔒' : n}</b><small>${lvBadge(n)}</small></button>`).join('')}</div>
       <div class="info">Level ${lv.n}: ${tt ? TT_LAPS : lv.laps} laps · ${'●'.repeat(Math.min(5, 1 + (lv.n >> 1)))} speed · ${'●'.repeat(Math.min(5, 1 + ((lv.n - 1) >> 1)))} obstacles${tt ? (ttr ? ` · your record ${fmtLap(ttr.best / 1000)} ${MEDALS[ttr.medal] || ''}` : ' · no record yet') : (save.best[c.id + ':' + lv.n] ? ' · best ' + fmtN(save.best[c.id + ':' + lv.n]) : '')}<br>
       <span class="muted">Your car: <b>${esc(car.name)}</b> (${esc(car.perk)}). ${tt ? 'Your best lap is saved as a ghost to race against. Levels unlock in Race mode.' : 'Finish in the top 3 to unlock the next level.'}</span></div>
+      ${tt && Online.user ? `<div id="fghosts" class="info" style="background:#eef6ff"><span class="muted">Loading friends' ghosts…</span></div>` : tt && Online.enabled ? `<p class="muted" style="margin:8px 0 0;font-weight:700">Sign in to race your friends' ghosts.</p>` : ''}
       <div class="bar end"><button data-go="title">Back</button><button data-go="garage">Change car</button><button class="go" data-act="start">Start race</button></div></div>`);
     document.querySelectorAll('canvas[data-prev]').forEach(cv => trackPreview(circDef(cv.dataset.prev), cv));
+    if (tt && Online.user) loadFriendGhosts(trackKey(c.id, lv.n));
   } else if (screen === 'garage') {
     const sel = carDef(view.garageSel); setMenuScene(save.circuit, sel.id, 'garage');
     const owned = save.owned.includes(sel.id);
@@ -1075,7 +1092,7 @@ function show(screen) {
       ${!owned && save.points < sel.price ? `<p class="muted" style="margin:6px 0 0;text-align:right;font-weight:700">You need ${fmtN(sel.price - save.points)} more points. Win races to earn them!</p>` : ''}</div>`);
   } else if (screen === 'board') {
     setMenuScene(save.circuit, save.car, 'orbit');
-    const onlineBoard = Online.user ? `<h3 style="margin:4px 0 8px">You and your friends</h3><div id="fboard"><p class="muted">Loading…</p></div><h3 style="margin:18px 0 8px">On this device</h3>`
+    const onlineBoard = Online.user ? `<h3 style="margin:4px 0 8px">You and your friends</h3><div id="fboard"><p class="muted">Loading…</p></div><h3 style="margin:18px 0 8px">Fastest Time Trial laps</h3><div id="flaps"><p class="muted">Loading…</p></div><h3 style="margin:18px 0 8px">On this device</h3>`
       : Online.enabled ? `<p class="info" style="margin-top:0">Sign in to race your friends on a shared leaderboard! <button data-go="account" style="margin-left:8px">Sign in</button></p>` : '';
     ui(`<div class="panel" style="max-width:720px"><h2>Leaderboard</h2>${onlineBoard}
       ${save.board.length ? `<table><thead><tr><th>#</th><th>Name</th><th>Circuit</th><th>Level</th><th>Car</th><th style="text-align:right">Score</th></tr></thead><tbody>
@@ -1083,7 +1100,7 @@ function show(screen) {
       : '<p class="muted">No scores yet. Finish a race to get on the board!</p>'}
       <p class="muted" style="font-size:14px">${Online.user ? 'Your best score on each level goes to the friends board automatically.' : 'Scores here are saved on this device, so friends who take turns here share one board.'}</p>
       <div class="bar end">${Online.user ? '<button data-go="friends">Friends</button>' : ''}<button data-go="title">Back</button></div></div>`);
-    if (Online.user) loadFriendBoard();
+    if (Online.user) { loadFriendBoard(); loadFastestLaps(); }
   } else if (screen === 'account') {
     setMenuScene(save.circuit, save.car, 'orbit');
     const up = view.authMode === 'up';
@@ -1135,6 +1152,37 @@ async function loadFriendBoard() {
       ${rows.map((r, i) => `<tr${r.is_me ? ' style="background:#fff4f2"' : ''}><td>${i + 1}</td><td>${esc(r.username)}${r.is_me ? ' (you)' : ''}</td><td>${esc(CIRC_NAMES[r.circuit] || r.circuit)}</td><td>${esc(r.level)}</td><td>${esc(r.car)}</td><td class="n">${fmtN(r.score)}</td></tr>`).join('')}</tbody></table>`
       : '<p class="muted">No online scores yet. Finish a race, then add friends to see theirs here!</p>';
   } catch (e) { if ($('#fboard')) box.innerHTML = `<p class="err">${esc(e.message)}</p>`; }
+}
+// friends' best laps on one track, to pick up to 3 ghosts to race
+const fg = { key: '', rows: [], mine: null, pick: new Set() };
+const MAX_FG = 3;
+async function loadFriendGhosts(key) {
+  const box = $('#fghosts'); if (!box) return;
+  if (fg.key !== key) { fg.key = key; fg.rows = []; fg.mine = null; fg.pick = new Set(); fg.loaded = false; }
+  try {
+    if (!fg.loaded) {
+      const rows = await Online.friendGhosts(key); if (fg.key !== key) return;
+      fg.mine = rows.find(r => r.is_me) || null; fg.rows = rows.filter(r => !r.is_me); fg.loaded = true;
+    }
+    if (!$('#fghosts')) return;
+    $('#fghosts').innerHTML = `<b>Race your friends' ghosts</b> <span class="muted">(pick up to ${MAX_FG})</span>
+      ${fg.rows.length ? `<div class="bar" style="margin-top:8px">${fg.rows.map(r => `<button class="${fg.pick.has(r.username) ? 'go' : ''}" data-fghost="${esc(r.username)}" aria-pressed="${fg.pick.has(r.username)}">${fg.pick.has(r.username) ? '✔ ' : ''}${esc(r.username)} · ${fmtLap(r.lap_ms / 1000)}</button>`).join('')}</div>`
+        : `<p class="muted" style="margin:6px 0 0">None of your friends has a lap on this level yet. Set a time and dare them to beat it!</p>`}`;
+  } catch (e) { if ($('#fghosts')) $('#fghosts').innerHTML = `<span class="err">${esc(e.message)}</span>`; }
+}
+function ghostOpts(key) {
+  if (fg.key !== key) return {};
+  const g = fg.rows.filter(r => fg.pick.has(r.username)).map(r => ({ name: r.username, car: r.car, lap: r.lap_ms / 1000, data: r.data }));
+  return { ghosts: g, myCloud: fg.mine ? { ms: fg.mine.lap_ms, car: fg.mine.car, data: fg.mine.data } : null };
+}
+async function loadFastestLaps() {
+  const box = $('#flaps'); if (!box) return;
+  try {
+    const rows = await Online.fastestLaps(); if (!$('#flaps')) return;
+    box.innerHTML = rows.length ? `<table><thead><tr><th>Track</th><th>Record holder</th><th>Car</th><th style="text-align:right">Lap</th></tr></thead><tbody>
+      ${rows.map(r => `<tr${r.is_me ? ' style="background:#fff4f2"' : ''}><td>${esc(trackLabel(r.track_key))}</td><td>${esc(r.username)}${r.is_me ? ' (you)' : ''}</td><td>${esc(carDef(r.car).name)}</td><td class="n">${fmtLap(r.lap_ms / 1000)}</td></tr>`).join('')}</tbody></table>`
+      : '<p class="muted">No Time Trial laps yet. Set one and it shows up here!</p>';
+  } catch (e) { if ($('#flaps')) box.innerHTML = `<p class="err">${esc(e.message)}</p>`; }
 }
 async function loadFriends() {
   const box = $('#flist'); if (!box) return;
@@ -1213,10 +1261,11 @@ $('#ui').addEventListener('click', async e => {
   if (b.dataset.circ) { view.circuit = b.dataset.circ; save.circuit = b.dataset.circ; persist(); view.level = unlockedLv(view.circuit); show('circuit'); return; }
   if (b.dataset.lv) { view.level = +b.dataset.lv; show('circuit'); return; }
   if (b.dataset.car) { view.garageSel = b.dataset.car; show('garage'); return; }
+  if (b.dataset.fghost) { const u = b.dataset.fghost; if (fg.pick.has(u)) fg.pick.delete(u); else if (fg.pick.size < MAX_FG) fg.pick.add(u); loadFriendGhosts(fg.key); return; }
   if (b.dataset.mode) { view.mode = b.dataset.mode; view.circuit = save.circuit; show('circuit'); return; }
   const a = b.dataset.act;
-  if (a === 'start') startRace(view.circuit, view.level, { mode: view.mode });
-  else if (a === 'retry') { const R = race; if (R) startRace(R.c.id, R.lv.n, R.cfg); }
+  if (a === 'start') startRace(view.circuit, view.level, { mode: view.mode, ...(view.mode === 'tt' ? ghostOpts(trackKey(view.circuit, view.level)) : {}) });
+  else if (a === 'retry') { const R = race; if (R) startRace(R.c.id, R.lv.n, { ...R.cfg, ...(R.tt ? ghostOpts(R.key) : {}) }); }
   else if (a === 'next') { const R = race; view.level = R.lv.n + 1; startRace(R.c.id, R.lv.n + 1, R.cfg); }
   else if (a === 'resume') resume();
   else if (a === 'signin' || a === 'signup') { view.authMode = a === 'signup' ? 'up' : 'in'; show('account'); }

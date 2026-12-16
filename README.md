@@ -9,7 +9,7 @@ Play it at **https://hrushit-p.github.io/turbo-lanes/**
 | Part | Where | How it ships |
 | --- | --- | --- |
 | Game (static files, no build step) | `site/` | GitHub Actions deploys `site/` to GitHub Pages on every push to `main` |
-| Accounts, friends, cloud saves, friends leaderboard | `supabase/migrations/` | Supabase's GitHub integration applies new migrations on merge to `main` |
+| Accounts, friends, cloud saves, friends leaderboard, Time Trial ghosts | `supabase/migrations/` | Supabase's GitHub integration applies new migrations on merge to `main` |
 
 - `site/game.js` is the game. `site/online.js` talks to Supabase. `site/config.js` holds the public Supabase URL and publishable key.
 - `site/three.min.js` (Three.js r149) and `site/supabase.js` (supabase-js 2.120.0 UMD) are vendored so the game has no CDN dependencies.
