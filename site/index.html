@@ -118,6 +118,15 @@ kbd{background:var(--ink);color:#fff;border-radius:6px;padding:1px 7px;font-weig
 body.touch #mini{bottom:124px}
 body.touch #h-speed{bottom:124px}
 @media(max-width:600px){.panel{padding:16px}.hb .disp{font-size:22px}#h-pw{top:72px}#mini{width:100px;height:100px}}
+.pop.long{animation:poplong 3.2s forwards;font-size:20px;color:#fff;max-width:90vw;margin:0 auto}
+@keyframes poplong{0%{transform:translateY(10px);opacity:0}8%{transform:none;opacity:1}85%{opacity:1}100%{transform:translateY(-30px);opacity:0}}
+.cupcard{border-top:8px solid var(--cc)}
+.cupcard button{margin-top:10px;align-self:stretch}
+.cupraces{margin:6px 0 0;padding-left:20px;font-size:14px;font-weight:700}
+.cupraces li.done{color:#11803a}
+.cupraces li.done::after{content:" ✔"}
+.cupend{display:flex;gap:14px;align-items:center;margin-top:12px;background:#fff4d6;border-radius:14px;padding:12px 14px}
+.cupend .trophy{font-size:56px;line-height:1}
 @media(prefers-reduced-motion:reduce){.pop{animation-duration:.01s}}
 </style>
 </head>

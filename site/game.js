@@ -58,7 +58,27 @@ const MODES = [
   { id: 'elim', name: 'Elimination', blurb: 'Each time the leader finishes a lap, the car in last place is out. Be the last car racing!' },
   { id: 'tt', name: 'Time Trial', blurb: 'No rivals, just you, the clock and your ghost. Same obstacles every lap. Win medals!' },
 ];
+MODES.splice(1, 0, { id: 'cup', name: 'Championship', blurb: 'Four races in a row against a cup rival. Score points in each race and win a trophy!', picker: true });
 const modeDef = id => MODES.find(m => m.id === id) || MODES[0];
+
+// ---------------------------------------------------------------- championship cups
+const BOSS = { name: 'Nitro Nova', shape: 'formula', color: 0x16161c, accent: 0xffc61a, dot: '#ffc61a' };
+const CUPS = [
+  { id: 'bronze', name: 'Bronze Cup', color: '#cd7f32', rival: 0, races: [['meadow', 1], ['canyon', 1], ['frost', 2], ['neon', 2]] },
+  { id: 'silver', name: 'Silver Cup', color: '#9aa4ae', rival: 1, races: [['canyon', 3], ['meadow', 4, ['mirror']], ['neon', 4], ['frost', 3, ['night']]] },
+  { id: 'gold', name: 'Gold Cup', color: '#e0a800', rival: 2, races: [['frost', 5, ['reverse']], ['meadow', 6, ['rain']], ['neon', 6, ['mirror']], ['canyon', 7, ['night']]] },
+  { id: 'turbo', name: 'Turbo Cup', color: '#a23cff', rival: 2, boss: true, races: [['neon', 8, ['rain']], ['canyon', 8, ['reverse', 'night']], ['frost', 9, ['mirror']], ['meadow', 10, ['night', 'rain']]] },
+];
+const CUP_PTS = [10, 7, 5, 3], TROPHY = ['', '🥉', '🥈', '🏆'], TROPHY_NAMES = ['', 'Bronze', 'Silver', 'Gold'];
+const cupDef = id => CUPS.find(c => c.id === id);
+const cupRivals = cup => cup && cup.boss ? [RIVALS[0], RIVALS[1], BOSS] : RIVALS;
+const cupOpen = i => i === 0 || ((save.cups[CUPS[i - 1].id] || {}).trophy || 0) > 0;
+const TAUNTS = {
+  'Rocket Rosa': { start: "Rosa: Ready to eat my dust?", win: "Rosa: Too slow! See you next race.", lose: "Rosa: Hmph. Lucky lap. I'll get you next time!" },
+  'Turbo Tom': { start: "Tom: I've been practising all week!", win: "Tom: Turbo Tom strikes again!", lose: "Tom: Whoa, where did you learn to drive like that?" },
+  'Dizzy Dev': { start: "Dev: Wheee! Try to keep up!", win: "Dev: Hee hee, I didn't even get dizzy!", lose: "Dev: My head is spinning. Nice driving!" },
+  'Nitro Nova': { start: "Nova: Nobody has ever beaten me. Nobody.", win: "Nova: As expected. Come back when you're faster.", lose: "Nova: Impossible... You're the real champion!" },
+};
 const TT_LAPS = 3, GHOST_STEP = 2;            // ghosts record the car every 2 m of track
 const TT_GEN_SPEED = 1.25, TT_GEN_LANE = 0.25; // time-trial layouts are made for the fastest car with the slowest steering, so they are fair for every car
 // ---------------------------------------------------------------- track modifiers
@@ -100,7 +120,7 @@ const fmtLap = t => { const m = Math.floor(t / 60), s = t - m * 60; return m + '
 // ---------------------------------------------------------------- save
 const SAVE_KEY = 'turboLanes.v1';           // guest progress on this device
 const acctKey = uid => 'turboLanes.acct.' + uid; // signed-in player's progress, cached on this device
-const defSave = () => ({ points: 0, owned: ['pebble'], car: 'pebble', circuit: 'meadow', unlocked: {}, stars: {}, best: {}, board: [], name: '', sound: false, music: false, races: 0, tt: {} });
+const defSave = () => ({ points: 0, owned: ['pebble'], car: 'pebble', circuit: 'meadow', unlocked: {}, stars: {}, best: {}, board: [], name: '', sound: false, music: false, races: 0, tt: {}, cups: {}, cupRun: null });
 const readLocal = k => { try { const s = JSON.parse(localStorage.getItem(k) || 'null'); return s && typeof s === 'object' ? s : null; } catch (e) { return null; } };
 const writeLocal = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { /* storage unavailable */ } };
 const Online = window.TLOnline || { enabled: false, user: null, onChange() {}, pushSave() {} };
@@ -657,10 +677,11 @@ function clearDyn() { while (dyn.children.length) dyn.remove(dyn.children[0]); }
 
 function startRace(cid, n, opts = {}) {
   const mods = normMods(opts.mods, cid), c = circVariant(cid, mods), car = carDef(save.car), lv = LV(n), modeId = modeDef(opts.mode).id, tt = modeId === 'tt', elim = modeId === 'elim';
-  const cfg = { mode: modeId, circuit: cid, level: n, mods }, key = trackKey(cid, n, mods), extra = modReact(mods);
+  const cfg = { mode: modeId, circuit: cid, level: n, mods, cup: opts.cup }, key = trackKey(cid, n, mods), extra = modReact(mods);
   save.circuit = cid; persist();
   buildWorld(c); clearDyn();
   const base = lv.speed, top = base * car.speed;
+  const cup = modeId === 'cup' ? cupDef(opts.cup) : null;
   const laps = tt ? TT_LAPS : elim ? RIVALS.length : lv.laps, rnd = tt ? mkRng('tt:' + key) : Math.random;
   let rowsRaw;
   if (tt) { // the same lap layout repeated, built for the hardest case so it is fair for every car
@@ -694,10 +715,11 @@ function startRace(cid, n, opts = {}) {
     prevD = r.dist;
   });
   const pm = makeCar(car); dyn.add(pm);
-  const rivals = tt ? [] : RIVALS.map((rv, i) => {
+  const rivals = tt ? [] : cupRivals(cup).map((rv, i) => {
     const m = makeCar(rv); dyn.add(m);
     const fl = new T.Mesh(new T.ConeGeometry(.45, 2.2, 8), new T.MeshBasicMaterial({ color: 0xff9a1f })); fl.rotation.x = -Math.PI / 2; fl.position.set(0, .8, -3.0); fl.visible = false; m.userData.tilt.add(fl); m.userData.flame = fl;
-    const mult = lv.rival[i];
+    let mult = lv.rival[i];
+    if (cup && cup.rival === i) { mult = lv.rival[2] + .012; m.userData.tilt.add(nameTag('★ ' + rv.name)); } // the cup rival is a little quicker than the rest
     return { ...rv, m, dist: 6 + i * 6, lane: [0, 2, 1][i], d: laneOff([0, 2, 1][i]), speed: 0, mult, phase: Math.random() * 6, finished: false, time: 0, hitCd: 0, spin: 0, boost: 0, boostLap: 0, boostAt: 150 + Math.random() * (track.L - 300) };
   });
   const sh = new T.Mesh(new T.IcosahedronGeometry(2.9, 1), new T.MeshBasicMaterial({ color: 0x22c7ff, transparent: true, opacity: .25, depthWrite: false }));
@@ -714,7 +736,7 @@ function startRace(cid, n, opts = {}) {
     for (const g of opts.ghosts || []) { const d = decodeGhost(g.data); if (d) ghosts.push(mkGhost(g, d)); }
   }
   race = {
-    cfg, key, tt, elim, elimK: 1, mods, c, car, lv, base, top, laps, finish: laps * track.L, rows, coins, pws, rivals, ghosts, state: 'countdown', cd: 3, time: 0, endT: 0,
+    cfg, key, tt, elim, elimK: 1, cup, mods, c, car, lv, base, top, laps, finish: laps * track.L, rows, coins, pws, rivals, ghosts, state: 'countdown', cd: 3, time: 0, endT: 0,
     p: { dist: 0, lane: 1, d: 0, speed: 0, m: pm, sh, flame, boost: 0, invuln: 0, shield: car.id === 'pebble', magnet: 0, lastChange: -9, roll: 0, recover: 0, p2p: car.id === 'vortex' ? 1 : 0 },
     coinsN: 0, coinV: car.id === 'zip' ? 20 : 10, boostT: car.id === 'blaze' ? 6 : 3, dodges: 0, smashes: 0, crashes: 0, lapCrashes: 0, cleanLaps: 0, lap: 1, shake: 0, place: tt ? 1 : 4, lastBeep: 4, fov: 0,
     lapStart: 0, lapTimes: [], rec: { ts: [], ds: [] }, bestLap: null, prevBest: tt && save.tt[key] ? save.tt[key].best : 0,
@@ -722,6 +744,7 @@ function startRace(cid, n, opts = {}) {
   mode = 'race'; ui(''); $('#hud').hidden = false; $('#touch').hidden = !isTouch; $('#tt').hidden = car.id !== 'vortex';
   $('#hl-pos').textContent = tt ? 'vs ghost' : 'Position'; $('#hl-coins').textContent = tt ? 'This lap' : 'Coins'; $('#hl-score').textContent = tt ? 'Best lap' : 'Score';
   Snd.init(); Snd.engineOn(); msg('3');
+  if (cup) popup(TAUNTS[rivals[cup.rival].name].start, true);
   camSnap = true;
 }
 // a see-through car that replays a recorded lap; it never collides with anything
@@ -763,7 +786,7 @@ function steer(dir) {
   if (nl !== p.lane) { p.lane = nl; p.lastChange = race.time; Snd.whoosh(); }
 }
 
-function popup(t) { const d = document.createElement('div'); d.className = 'pop'; d.textContent = t; $('#pops').appendChild(d); setTimeout(() => d.remove(), 1000); }
+function popup(t, long = false) { const d = document.createElement('div'); d.className = 'pop' + (long ? ' long' : ''); d.textContent = t; $('#pops').appendChild(d); setTimeout(() => d.remove(), long ? 3200 : 1000); }
 let msgTimer = 0;
 function msg(t, dur = 0, small = false) { const m = $('#msg'); m.textContent = t; m.classList.toggle('small', small); m.classList.add('show'); clearTimeout(msgTimer); if (dur) msgTimer = setTimeout(() => m.classList.remove('show'), dur); }
 function hideMsg() { $('#msg').classList.remove('show'); }
@@ -1081,6 +1104,7 @@ function showResults() {
   let unlockedNow = false;
   if (classic && R.place <= 3 && n < MAXLV && unlockedLv(cid) <= n) { save.unlocked[cid] = n + 1; unlockedNow = true; }
   const newCars = CARS.filter(c => !save.owned.includes(c.id) && c.price <= save.points && c.price > save.points - total);
+  const cupHtml = R.cup ? cupAfterRace(R) : '';
   persist();
   if (classic && Online.user && total > 0) Online.submitScore(cid, n, total, R.car.name).catch(e => console.warn('score upload failed', e));
   const qualifies = classic && total > 0 && (save.board.length < 10 || total > save.board[save.board.length - 1].score);
@@ -1096,10 +1120,43 @@ function showResults() {
     <tr class="total"><td>Score</td><td class="n">${fmtN(total)}</td></tr></tbody></table>
     <div class="info">${classic && total > prevBest ? 'New best on this level! ' : ''}You earned <b>${fmtN(total)}</b> points. Wallet: <b>${fmtN(save.points)}</b>.
       ${unlockedNow ? ` Level ${n + 1} unlocked!` : R.place > 3 && unlockedLv(cid) <= n ? ' Finish in the top 3 to unlock the next level.' : ''}
-      ${newCars.length ? ` You can now buy ${newCars.map(c => esc(c.name)).join(' and ')} in the Garage!` : ''}</div>
+      ${newCars.length ? ` You can now buy ${newCars.map(c => esc(c.name)).join(' and ')} in the Garage!` : ''}</div>${cupHtml}
     ${qualifies ? `<div class="bar" style="margin-top:12px" id="lb-entry"><b>Leaderboard score!</b> <label for="nm" class="muted">Your name</label><input type="text" id="nm" maxlength="12" value="${esc(save.name)}" autocomplete="off"><button class="go" data-act="savebest">Save</button></div>` : ''}
-    <div class="bar end"><button data-go="title">Menu</button><button data-go="garage">Garage</button><button data-act="retry">Race again</button>
-    ${n < MAXLV && unlockedLv(cid) > n ? `<button class="go" data-act="next">Next level</button>` : ''}</div></div>`);
+    ${R.cup ? `<div class="bar end"><button data-go="title">Menu</button><button data-go="garage">Garage</button>${save.cupRun ? `<button class="go" data-act="cupnext">Next race</button>` : `<button class="go" data-go="cups">Cups</button>`}</div></div>`
+    : `<div class="bar end"><button data-go="title">Menu</button><button data-go="garage">Garage</button><button data-act="retry">Race again</button>
+    ${classic && n < MAXLV && unlockedLv(cid) > n ? `<button class="go" data-act="next">Next level</button>` : ''}</div></div>`}`);
+}
+function startCupRace(id) {
+  const cup = cupDef(id); if (!cup) return;
+  if (!save.cupRun || save.cupRun.id !== id) { save.cupRun = { id, idx: 0, pts: [0, 0, 0, 0] }; persist(); }
+  const [cid, lv, mods] = cup.races[save.cupRun.idx];
+  startRace(cid, lv, { mode: 'cup', cup: id, mods: mods || [] });
+}
+// finishing order of all four cars: finished rivals by time, then the rest by distance, with the player at their place
+function finishOrder(R) {
+  const others = R.rivals.map((r, i) => ({ i, r })).sort((a, b) => (a.r.finished && b.r.finished) ? a.r.time - b.r.time : a.r.finished ? -1 : b.r.finished ? 1 : b.r.dist - a.r.dist);
+  others.splice(R.place - 1, 0, { me: true }); return others;
+}
+// add this race's points to the cup standings; returns the standings (and trophy, after the last race) as HTML
+function cupAfterRace(R) {
+  const cup = R.cup, run = save.cupRun && save.cupRun.id === cup.id ? save.cupRun : { id: cup.id, idx: 0, pts: [0, 0, 0, 0] };
+  finishOrder(R).forEach((x, k) => { run.pts[x.me ? 3 : x.i] += CUP_PTS[k]; });
+  run.idx++;
+  const rv = R.rivals[cup.rival], names = [...R.rivals.map(r => r.name), 'You'];
+  const table = names.map((nm, i) => ({ nm, i, pts: run.pts[i] })).sort((a, b) => b.pts - a.pts || (a.i === 3 ? -1 : b.i === 3 ? 1 : 0));
+  const myRank = table.findIndex(x => x.i === 3) + 1, beatRival = R.place - 1 < finishOrder(R).findIndex(x => x.i === cup.rival);
+  let end = '';
+  if (run.idx >= cup.races.length) {
+    const trophy = myRank <= 3 ? 4 - myRank : 0, ci = CUPS.indexOf(cup), bonus = [0, 500, 1000, 2000][trophy] * (ci + 1);
+    const rec = save.cups[cup.id] || {}; save.cups[cup.id] = { trophy: Math.max(rec.trophy || 0, trophy), done: (rec.done || 0) + 1 };
+    save.points += bonus; save.cupRun = null;
+    const nextCup = CUPS[ci + 1], opened = trophy && nextCup && !(rec.trophy > 0);
+    end = `<div class="cupend"><div class="trophy">${trophy ? TROPHY[trophy] : '🏁'}</div><div><h3 style="margin:0">${trophy ? `${TROPHY_NAMES[trophy]} trophy in the ${esc(cup.name)}!` : `${esc(cup.name)} finished in ${ord(myRank)}`}</h3>
+      <p style="margin:4px 0 0">${trophy ? `Trophy bonus: <b>★ ${fmtN(bonus)}</b> points.` : 'Finish in the top 3 overall to win a trophy.'}${opened ? ` The <b>${esc(nextCup.name)}</b> is now open!` : ''}</p></div></div>`;
+  } else save.cupRun = run;
+  return `<div class="info" style="background:#fff8e6"><b>${esc(cup.name)}</b> · after race ${run.idx} of ${cup.races.length}
+    <p style="margin:6px 0 0;font-style:italic">${esc(beatRival ? TAUNTS[rv.name].lose : TAUNTS[rv.name].win)}</p>
+    <table style="margin-top:6px"><tbody>${table.map((x, k) => `<tr${x.i === 3 ? ' style="background:#fff4f2"' : ''}><td>${ord(k + 1)}</td><td>${x.i === cup.rival ? '★ ' : ''}${esc(x.nm)}</td><td class="n">${x.pts} pts</td></tr>`).join('')}</tbody></table></div>${end}`;
 }
 
 // ---------------------------------------------------------------- menus
@@ -1119,6 +1176,16 @@ function show(screen) {
       <div class="bar"><button data-go="garage">Garage</button><button data-go="board">Leaderboard</button><button data-go="help">How to play</button></div>
       ${accountRow()}
       <div class="bar"><button data-act="sound">Sound: ${save.sound ? 'on' : 'off'}</button><button data-act="music">Music: ${save.music ? 'on' : 'off'}</button></div></div>`);
+  } else if (screen === 'cups') {
+    setMenuScene(save.circuit, save.car, 'orbit');
+    const run = save.cupRun;
+    ui(`<div class="panel"><div class="bar"><h2 style="margin:0">Championship</h2><div class="spacer"></div>${walletHtml()}</div>
+      <p class="muted" style="margin:0;font-weight:700">Four races in a row. Points for every race: 1st 10 · 2nd 7 · 3rd 5 · 4th 3. Finish the cup in the top 3 to win a trophy. Watch out for the ★ cup rival!</p>
+      <div class="cards" style="margin-top:12px">${CUPS.map((cu, i) => { const open = cupOpen(i), rec = save.cups[cu.id] || {}, going = run && run.id === cu.id, rv = cupRivals(cu)[cu.rival];
+        return `<div class="card cupcard ${going ? 'on' : ''} ${open ? '' : 'locked'}" style="--cc:${cu.color}"><h3>${rec.trophy ? TROPHY[rec.trophy] + ' ' : ''}${esc(cu.name)}</h3>
+          <p>Rival: <b>★ ${esc(rv.name)}</b></p><ol class="cupraces">${cu.races.map(([cid, lv, ms], k) => `<li class="${going && k < run.idx ? 'done' : ''}">${esc(circDef(cid).name)} · L${lv}${(ms || []).map(m => ' ' + modDef(m).icon).join('')}</li>`).join('')}</ol>
+          ${!open ? `<span class="tag">🔒 Win a trophy in the ${esc(CUPS[i - 1].name)}</span>` : going ? `<button class="go" data-cup="${cu.id}">Continue: race ${run.idx + 1} of ${cu.races.length}</button>` : `<button class="go" data-cup="${cu.id}">${rec.done ? 'Race it again' : 'Start cup'}</button>`}</div>`; }).join('')}</div>
+      <div class="bar end"><button data-go="modes">Back</button></div></div>`);
   } else if (screen === 'modes') {
     setMenuScene(save.circuit, save.car, 'orbit');
     ui(`<div class="panel" style="max-width:720px"><div class="bar"><h2 style="margin:0">Pick a game</h2><div class="spacer"></div>${walletHtml()}</div>
@@ -1196,6 +1263,7 @@ function show(screen) {
       <li>Hold <kbd>↓</kbd> or <kbd>S</kbd> (or the Brake button) to slow down.</li><li><kbd>P</kbd> or <kbd>Esc</kbd> pauses.</li></ul>
       <h3>Dodge and race</h3><ul><li>Obstacles always leave at least one lane open, with enough time to get there.</li><li>Crashing slows you right down, so the three rivals can catch you. Rival cars are solid: bump into one and you crash. Brake or switch lanes to get past.</li><li>Finish in the top 3 to unlock the next level. Even levels are faster; odd levels have more obstacles.</li></ul>
       <h3>Time Trial</h3><ul><li>No rivals: race the clock over ${TT_LAPS} laps. The obstacles are the same every lap and every time you play that level.</li><li>Your best lap is saved as a see-through <b>ghost</b> car. Race it to see if you are ahead (−) or behind (+).</li><li>Beat the medal times for 🥉 bronze, 🥈 silver and 🥇 gold.</li></ul>
+      <h3>Championship</h3><ul><li>Each cup is four races on different circuits. Every race gives points: 10, 7, 5 or 3.</li><li>Finish the cup in the top 3 overall for a trophy and bonus points. Any trophy opens the next cup.</li><li>The ★ cup rival is a bit quicker than the others. Beat them!</li></ul>
       <h3>Elimination</h3><ul><li>Every time the leading car finishes a lap, the car in last place is knocked out.</li><li>Keep out of last place! A red warning shows when you are last. Be the last car racing to win.</li><li>Stars and level unlocks come from Race mode.</li></ul>
       <h3>Track modifiers</h3><ul>${MODS.map(m => `<li><b>${m.icon} ${esc(m.name)}</b>: ${esc(m.blurb)} Unlocks at ${m.stars} ★ on a circuit.</li>`).join('')}<li>Each modifier adds 10% to your points. Night and Rain give you a little extra time to react.</li></ul>
       <h3>Power-ups</h3><ul><li><b style="color:#ff7a00">Turbo</b>: a burst of speed. You smash through anything for 3 seconds.</li><li><b style="color:#0aa6dd">Shield</b>: blocks your next crash.</li><li><b style="color:#ff2d55">Magnet</b>: pulls in coins from every lane for 8 seconds.</li></ul>
@@ -1330,12 +1398,18 @@ $('#ui').addEventListener('click', async e => {
   if (b.dataset.car) { view.garageSel = b.dataset.car; show('garage'); return; }
   if (b.dataset.fghost) { const u = b.dataset.fghost; if (fg.pick.has(u)) fg.pick.delete(u); else if (fg.pick.size < MAX_FG) fg.pick.add(u); loadFriendGhosts(fg.key); return; }
   if (b.dataset.mod) { const m = b.dataset.mod; view.mods = view.mods.includes(m) ? view.mods.filter(x => x !== m) : [...view.mods, m]; show('circuit'); return; }
-  if (b.dataset.mode) { view.mode = b.dataset.mode; view.circuit = save.circuit; show('circuit'); return; }
+  if (b.dataset.mode) { if (b.dataset.mode === 'cup') { show('cups'); return; } view.mode = b.dataset.mode; view.circuit = save.circuit; show('circuit'); return; }
+  if (b.dataset.cup) {
+    const run = save.cupRun;
+    if (run && run.id !== b.dataset.cup && !armed(b, `Tap again to quit the ${cupDef(run.id).name}`)) return;
+    startCupRace(b.dataset.cup); return;
+  }
   const a = b.dataset.act;
   if (a === 'start') startRace(view.circuit, view.level, { mode: view.mode, mods: view.mods, ...(view.mode === 'tt' ? ghostOpts(trackKey(view.circuit, view.level, view.mods)) : {}) });
   else if (a === 'retry') { const R = race; if (R) startRace(R.c.id, R.lv.n, { ...R.cfg, ...(R.tt ? ghostOpts(R.key) : {}) }); }
   else if (a === 'next') { const R = race; view.level = R.lv.n + 1; startRace(R.c.id, R.lv.n + 1, R.cfg); }
   else if (a === 'resume') resume();
+  else if (a === 'cupnext') { if (save.cupRun) startCupRace(save.cupRun.id); }
   else if (a === 'signin' || a === 'signup') { view.authMode = a === 'signup' ? 'up' : 'in'; show('account'); }
   else if (a === 'authswap') { view.authMode = view.authMode === 'up' ? 'in' : 'up'; show('account'); }
   else if (a === 'signout') { await Online.signOut(); await syncAccount(); show('title'); }
