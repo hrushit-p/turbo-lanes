@@ -55,6 +55,7 @@ function LV(n) {
 // ---------------------------------------------------------------- game modes
 const MODES = [
   { id: 'race', name: 'Race', blurb: 'Race three rivals. Finish in the top 3 to unlock the next level.' },
+  { id: 'elim', name: 'Elimination', blurb: 'Each time the leader finishes a lap, the car in last place is out. Be the last car racing!' },
   { id: 'tt', name: 'Time Trial', blurb: 'No rivals, just you, the clock and your ghost. Same obstacles every lap. Win medals!' },
 ];
 const modeDef = id => MODES.find(m => m.id === id) || MODES[0];
@@ -655,12 +656,12 @@ function burst(pos, colors, n = 14, power = 9) {
 function clearDyn() { while (dyn.children.length) dyn.remove(dyn.children[0]); }
 
 function startRace(cid, n, opts = {}) {
-  const mods = normMods(opts.mods, cid), c = circVariant(cid, mods), car = carDef(save.car), lv = LV(n), modeId = modeDef(opts.mode).id, tt = modeId === 'tt';
+  const mods = normMods(opts.mods, cid), c = circVariant(cid, mods), car = carDef(save.car), lv = LV(n), modeId = modeDef(opts.mode).id, tt = modeId === 'tt', elim = modeId === 'elim';
   const cfg = { mode: modeId, circuit: cid, level: n, mods }, key = trackKey(cid, n, mods), extra = modReact(mods);
   save.circuit = cid; persist();
   buildWorld(c); clearDyn();
   const base = lv.speed, top = base * car.speed;
-  const laps = tt ? TT_LAPS : lv.laps, rnd = tt ? mkRng('tt:' + key) : Math.random;
+  const laps = tt ? TT_LAPS : elim ? RIVALS.length : lv.laps, rnd = tt ? mkRng('tt:' + key) : Math.random;
   let rowsRaw;
   if (tt) { // the same lap layout repeated, built for the hardest case so it is fair for every car
     const one = lapRows(track.L, lv, base * TT_GEN_SPEED, TT_GEN_LANE, rnd, extra);
@@ -713,7 +714,7 @@ function startRace(cid, n, opts = {}) {
     for (const g of opts.ghosts || []) { const d = decodeGhost(g.data); if (d) ghosts.push(mkGhost(g, d)); }
   }
   race = {
-    cfg, key, tt, mods, c, car, lv, base, top, laps, finish: laps * track.L, rows, coins, pws, rivals, ghosts, state: 'countdown', cd: 3, time: 0, endT: 0,
+    cfg, key, tt, elim, elimK: 1, mods, c, car, lv, base, top, laps, finish: laps * track.L, rows, coins, pws, rivals, ghosts, state: 'countdown', cd: 3, time: 0, endT: 0,
     p: { dist: 0, lane: 1, d: 0, speed: 0, m: pm, sh, flame, boost: 0, invuln: 0, shield: car.id === 'pebble', magnet: 0, lastChange: -9, roll: 0, recover: 0, p2p: car.id === 'vortex' ? 1 : 0 },
     coinsN: 0, coinV: car.id === 'zip' ? 20 : 10, boostT: car.id === 'blaze' ? 6 : 3, dodges: 0, smashes: 0, crashes: 0, lapCrashes: 0, cleanLaps: 0, lap: 1, shake: 0, place: tt ? 1 : 4, lastBeep: 4, fov: 0,
     lapStart: 0, lapTimes: [], rec: { ts: [], ds: [] }, bestLap: null, prevBest: tt && save.tt[key] ? save.tt[key].best : 0,
@@ -776,6 +777,22 @@ function crashPlayer(text) {
   const R = race, p = R.p;
   p.speed *= R.car.id === 'comet' ? .65 : .3; if (R.car.id === 'comet') p.recover = 2;
   p.invuln = 1.6; R.crashes++; R.lapCrashes++; R.shake = .5; Snd.crash(); popup(text);
+}
+// Elimination: each time the leading car completes a lap, the last car still racing is knocked out
+function elimCheck(R) {
+  const p = R.p, act = [{ me: true, dist: p.dist }, ...R.rivals.filter(r => !r.out)];
+  const lead = Math.max(...act.map(x => x.dist));
+  if (lead < R.elimK * track.L) return;
+  R.elimK++;
+  const last = act.reduce((a, b) => b.dist < a.dist ? b : a);
+  if (last.me) {
+    R.place = act.length; R.state = 'finished'; R.endT = 2.4; R.lapTimes.push(R.time - R.lapStart);
+    msg('Knocked out!', 2300, true); Snd.crash(); return;
+  }
+  last.out = true; burst(last.m.position.clone().add(new T.Vector3(0, 1.2, 0)), [last.color, 0xffffff, 0xffc61a], 24, 11); Snd.smash();
+  const left = act.length - 1;
+  if (left === 1) { lapDone(R, Math.min(p.dist, R.finish)); R.place = 1; R.state = 'finished'; R.endT = 2.4; msg('Last car racing. You win!', 2300, true); Snd.fanfare(); }
+  else { popup(last.name + ' is out!'); msg(left + ' cars left', 1400, true); }
 }
 // a lap is complete: work out the exact time the line was crossed, keep the lap time, and in a time trial keep the best lap as a ghost
 function lapDone(R, boundary) {
@@ -843,7 +860,7 @@ function update(dt) {
       if (R.car.id === 'vortex') p.p2p = 1;
       msg(lap === R.laps ? 'Final lap!' : 'Lap ' + lap, 1400, true); Snd.power();
     }
-    if (p.dist >= R.finish) {
+    if (p.dist >= R.finish && !R.elim) {
       lapDone(R, R.finish);
       if (R.lapCrashes === 0) { R.cleanLaps++; }
       R.place = 1 + R.rivals.filter(r => r.finished).length;
@@ -898,6 +915,7 @@ function update(dt) {
 
   // rivals
   for (const r of R.rivals) {
+    if (r.out) continue;
     let tgt = 0;
     if (racing || after) {
       tgt = R.base * r.mult * (1 + .6 * (R.car.speed - 1)) * (1 + .025 * Math.sin(R.time * .45 + r.phase)); // faster cars face faster rivals
@@ -929,9 +947,9 @@ function update(dt) {
       const cand = [r.lane - 1, r.lane + 1].filter(l => l >= 0 && l <= 2 && l !== p.lane && (!nx || nx.dist - r.dist > 40 || nx.free.includes(l)));
       if (cand.length) r.lane = cand[0];
     }
-    for (const o of R.rivals) { const og = o.dist - r.dist; if (o !== r && og > 0 && og < 9 && Math.abs(o.d - r.d) < 2.3) tgt = Math.min(tgt, o.speed * .97); }
+    for (const o of R.rivals) { const og = o.dist - r.dist; if (o !== r && !o.out && og > 0 && og < 9 && Math.abs(o.d - r.d) < 2.3) tgt = Math.min(tgt, o.speed * .97); }
     r.speed = approach(r.speed, tgt, 12 * dt); r.dist += r.speed * dt;
-    for (const o of R.rivals) { const og = o.dist - r.dist; if (o !== r && og > 0 && og < 4.5 && Math.abs(o.d - r.d) < 2.0) r.dist = o.dist - 4.5; }
+    for (const o of R.rivals) { const og = o.dist - r.dist; if (o !== r && !o.out && og > 0 && og < 4.5 && Math.abs(o.d - r.d) < 2.0) r.dist = o.dist - 4.5; }
     r.d = approach(r.d, laneOff(r.lane), LANE_W / .3 * dt);
     if (!r.finished && r.dist >= R.finish) { r.finished = true; r.time = R.time; }
     // player bumping into a rival from behind
@@ -950,7 +968,8 @@ function update(dt) {
       for (const it of row.items) if (!it.hit && Math.abs(laneOff(it.lane) - r.d) < it.hw + CAR_HW) { knock(it, row, r.speed); r.speed *= .4; r.spin = .5; }
     }
   }
-  if (racing) R.place = 1 + R.rivals.filter(r => r.dist > p.dist).length;
+  if (racing) R.place = 1 + R.rivals.filter(r => !r.out && r.dist > p.dist).length;
+  if (racing && R.elim) elimCheck(R);
 
   // particles
   for (const q of particles) if (q.life > 0) { q.life -= dt; q.v.y -= 22 * dt; q.m.position.addScaledVector(q.v, dt); q.m.rotation.x += 6 * dt; if (q.life <= 0) q.m.visible = false; }
@@ -970,6 +989,7 @@ function renderRace(dt, now) {
   car(p.m, p.dist, p.d, p.roll, p.invuln > 0 && p.boost <= 0 && R.state === 'race');
   p.sh.visible = p.shield; p.flame.visible = p.boost > 0; if (p.boost > 0) p.flame.scale.set(1, .8 + Math.random() * .5, 1);
   for (const r of R.rivals) {
+    if (r.out) { r.m.visible = false; continue; }
     car(r.m, r.dist, r.d, 0, false); r.m.userData.flame.visible = r.boost > 0;
     r.m.userData.tilt.rotation.y += r.spin * 9;
   }
@@ -1015,11 +1035,12 @@ function hud() {
     setT('#h-pos', dl); setT('#h-coins', fmtLap(R.state === 'race' ? tl : R.lapTimes[R.lapTimes.length - 1] || 0)); setT('#h-score', me.dec ? fmtLap(me.lap) : '–');
   } else { setT('#h-pos', ord(R.place)); setT('#h-coins', String(R.coinsN)); setT('#h-score', fmtN(liveScore(R))); }
   const pw = []; if (p.boost > 0) pw.push(['Turbo', p.boost, PW.boost.css]); if (p.shield) pw.push(['Shield', -1, PW.shield.css]); if (p.magnet > 0) pw.push(['Magnet', p.magnet, PW.magnet.css]); if (p.p2p > 0) pw.push([isTouch ? 'Push-to-Pass ready' : 'Push-to-Pass ready (Space)', -1, '#a23cff']);
+  if (R.elim && R.state === 'race' && R.place === 1 + R.rivals.filter(r => !r.out).length && R.time > 3) pw.unshift(['⚠ Last place! Overtake someone!', -1, '#ff2d2d']);
   const html = pw.map(([n, t, c]) => `<div class="chip" style="--c:${c}">${n}${t > 0 ? ' ' + Math.ceil(t) + 's' : ''}</div>`).join('');
   if (hudCache.pw !== html) { hudCache.pw = html; $('#h-pw').innerHTML = html; }
   const mc = $('#mini'), x = mc.getContext('2d'); x.clearRect(0, 0, 260, 260); x.drawImage(miniImg, 0, 0);
   const dot = (dist, col, r) => { const [a, b] = miniXf(track.frame(dist, F3).pos); x.fillStyle = col; x.beginPath(); x.arc(a, b, r, 0, 6.283); x.fill(); };
-  for (const rv of R.rivals) dot(rv.dist, rv.dot, 8);
+  for (const rv of R.rivals) if (!rv.out) dot(rv.dist, rv.dot, 8);
   for (const g of R.ghosts) if (g.m.visible) dot(g.dist, 'rgba(255,255,255,.6)', 7);
   dot(p.dist, '#fff', 11); dot(p.dist, '#' + new T.Color(R.car.color).getHexString(), 8);
 }
@@ -1052,27 +1073,28 @@ function showResults() {
   const base = [1000, 650, 400, 200][R.place - 1], mult = 1 + .1 * (n - 1) + .1 * R.mods.length;
   const parts = [[ord(R.place) + ' place', base], ['Coins × ' + R.coinsN + (R.coinV > 10 ? ' (double)' : ''), R.coinsN * R.coinV], ['Dodges × ' + R.dodges, R.dodges * 25], ['Turbo smashes × ' + R.smashes, R.smashes * 50], ['Clean laps × ' + R.cleanLaps, R.cleanLaps * 250]];
   const sub = parts.reduce((a, b) => a + b[1], 0), total = Math.round(sub * mult);
-  const stars = R.place === 1 ? (R.crashes <= 1 ? 3 : 2) : R.place <= 3 ? 1 : 0;
+  const classic = R.cfg.mode === 'race'; // stars, level unlocks and leaderboards come from Race mode only
+  const stars = !classic ? 0 : R.place === 1 ? (R.crashes <= 1 ? 3 : 2) : R.place <= 3 ? 1 : 0;
   save.points += total; save.races++;
-  const key = cid + ':' + n; save.stars[key] = Math.max(save.stars[key] || 0, stars);
-  const prevBest = save.best[key] || 0; save.best[key] = Math.max(prevBest, total);
+  const key = cid + ':' + n; if (classic) save.stars[key] = Math.max(save.stars[key] || 0, stars);
+  const prevBest = save.best[key] || 0; if (classic) save.best[key] = Math.max(prevBest, total);
   let unlockedNow = false;
-  if (R.place <= 3 && n < MAXLV && unlockedLv(cid) <= n) { save.unlocked[cid] = n + 1; unlockedNow = true; }
+  if (classic && R.place <= 3 && n < MAXLV && unlockedLv(cid) <= n) { save.unlocked[cid] = n + 1; unlockedNow = true; }
   const newCars = CARS.filter(c => !save.owned.includes(c.id) && c.price <= save.points && c.price > save.points - total);
   persist();
-  if (Online.user && total > 0) Online.submitScore(cid, n, total, R.car.name).catch(e => console.warn('score upload failed', e));
-  const qualifies = total > 0 && (save.board.length < 10 || total > save.board[save.board.length - 1].score);
+  if (classic && Online.user && total > 0) Online.submitScore(cid, n, total, R.car.name).catch(e => console.warn('score upload failed', e));
+  const qualifies = classic && total > 0 && (save.board.length < 10 || total > save.board[save.board.length - 1].score);
   R.result = { total, stars, key };
   Snd.engineOff();
   $('#hud').hidden = true; $('#touch').hidden = true; hideMsg();
   ui(`<div class="panel">
-    <div class="res-top"><div class="place">${ord(R.place)}</div><div><h2 style="margin:0">${R.place === 1 ? 'Winner!' : R.place <= 3 ? 'On the podium!' : 'Keep practising!'}</h2>
+    <div class="res-top"><div class="place">${ord(R.place)}</div><div><h2 style="margin:0">${R.elim ? (R.place === 1 ? 'Last car racing!' : 'Knocked out in ' + ord(R.place)) : R.place === 1 ? 'Winner!' : R.place <= 3 ? 'On the podium!' : 'Keep practising!'}</h2>
     <div class="muted"><b>${esc(R.c.name)}</b> · Level ${n}${R.mods.map(m => ' · ' + modDef(m).icon + ' ' + modDef(m).name).join('')} · ${esc(R.car.name)} · ${fmtT(R.time)} · ${R.crashes} crash${R.crashes === 1 ? '' : 'es'}</div></div>
-    <div class="spacer"></div><div class="stars" aria-label="${stars} of 3 stars">${'<b>★</b>'.repeat(stars)}${'★'.repeat(3 - stars)}</div></div>
+    <div class="spacer"></div>${classic ? `<div class="stars" aria-label="${stars} of 3 stars">${'<b>★</b>'.repeat(stars)}${'★'.repeat(3 - stars)}</div>` : ''}</div>
     <table style="margin-top:12px"><tbody>${parts.map(([a, b]) => `<tr><td>${esc(a)}</td><td class="n">${fmtN(b)}</td></tr>`).join('')}
     <tr><td>Level ${n} bonus${R.mods.length ? ' + ' + R.mods.map(m => modDef(m).name).join(', ') : ''}</td><td class="n">× ${mult.toFixed(1)}</td></tr>
     <tr class="total"><td>Score</td><td class="n">${fmtN(total)}</td></tr></tbody></table>
-    <div class="info">${total > prevBest ? 'New best on this level! ' : ''}You earned <b>${fmtN(total)}</b> points. Wallet: <b>${fmtN(save.points)}</b>.
+    <div class="info">${classic && total > prevBest ? 'New best on this level! ' : ''}You earned <b>${fmtN(total)}</b> points. Wallet: <b>${fmtN(save.points)}</b>.
       ${unlockedNow ? ` Level ${n + 1} unlocked!` : R.place > 3 && unlockedLv(cid) <= n ? ' Finish in the top 3 to unlock the next level.' : ''}
       ${newCars.length ? ` You can now buy ${newCars.map(c => esc(c.name)).join(' and ')} in the Garage!` : ''}</div>
     ${qualifies ? `<div class="bar" style="margin-top:12px" id="lb-entry"><b>Leaderboard score!</b> <label for="nm" class="muted">Your name</label><input type="text" id="nm" maxlength="12" value="${esc(save.name)}" autocomplete="off"><button class="go" data-act="savebest">Save</button></div>` : ''}
@@ -1174,6 +1196,7 @@ function show(screen) {
       <li>Hold <kbd>↓</kbd> or <kbd>S</kbd> (or the Brake button) to slow down.</li><li><kbd>P</kbd> or <kbd>Esc</kbd> pauses.</li></ul>
       <h3>Dodge and race</h3><ul><li>Obstacles always leave at least one lane open, with enough time to get there.</li><li>Crashing slows you right down, so the three rivals can catch you. Rival cars are solid: bump into one and you crash. Brake or switch lanes to get past.</li><li>Finish in the top 3 to unlock the next level. Even levels are faster; odd levels have more obstacles.</li></ul>
       <h3>Time Trial</h3><ul><li>No rivals: race the clock over ${TT_LAPS} laps. The obstacles are the same every lap and every time you play that level.</li><li>Your best lap is saved as a see-through <b>ghost</b> car. Race it to see if you are ahead (−) or behind (+).</li><li>Beat the medal times for 🥉 bronze, 🥈 silver and 🥇 gold.</li></ul>
+      <h3>Elimination</h3><ul><li>Every time the leading car finishes a lap, the car in last place is knocked out.</li><li>Keep out of last place! A red warning shows when you are last. Be the last car racing to win.</li><li>Stars and level unlocks come from Race mode.</li></ul>
       <h3>Track modifiers</h3><ul>${MODS.map(m => `<li><b>${m.icon} ${esc(m.name)}</b>: ${esc(m.blurb)} Unlocks at ${m.stars} ★ on a circuit.</li>`).join('')}<li>Each modifier adds 10% to your points. Night and Rain give you a little extra time to react.</li></ul>
       <h3>Power-ups</h3><ul><li><b style="color:#ff7a00">Turbo</b>: a burst of speed. You smash through anything for 3 seconds.</li><li><b style="color:#0aa6dd">Shield</b>: blocks your next crash.</li><li><b style="color:#ff2d55">Magnet</b>: pulls in coins from every lane for 8 seconds.</li></ul>
       <h3>Car specials</h3><ul>${CARS.map(c => `<li><b>${esc(c.name)} · ${esc(c.perk)}</b>: ${esc(c.perkTxt)}</li>`).join('')}</ul>
