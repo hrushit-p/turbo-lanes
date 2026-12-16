@@ -775,7 +775,7 @@ function startRace(cid, n, opts = {}) {
   if (tt) { // the same lap layout repeated, built for the hardest case so it is fair for every car
     const one = lapRows(track.L, lv, base * TT_GEN_SPEED, TT_GEN_LANE, rnd, extra);
     rowsRaw = []; for (let k = 0; k < laps; k++) one.forEach((r, i) => rowsRaw.push({ ...r, dist: r.dist + k * track.L, lapIdx: i }));
-  } else rowsRaw = genRows(track.L, lv, top, car.handling, Math.random, extra);
+  } else rowsRaw = genRows(track.L, { ...lv, laps }, top, car.handling, Math.random, extra); // cover every lap of this race (Elimination can be longer than the level)
   const obsMat = c.th.night ? matGlow : matVC; // obstacles glow after dark so they are easy to see
   const obsTypes = c.th.obs, typeOf = {};
   const rows = rowsRaw.map((r, ri) => ({ ...r, items: r.blocked.map(l => {
