@@ -128,6 +128,20 @@
       return must(await sb.rpc('friends_leaderboard', { max_rows: 20 })) || [];
     },
 
+    // ---- ghosts (best Time Trial laps, shared with friends)
+    async submitGhost(track, lapMs, car, data) {
+      if (!state.user) return null;
+      return must(await sb.rpc('submit_ghost', { p_track: track, p_lap_ms: Math.round(lapMs), p_car: String(car || ''), p_data: data }));
+    },
+    async friendGhosts(track) {
+      if (!state.user) return [];
+      return must(await sb.rpc('friends_ghosts', { p_track: track })) || [];
+    },
+    async fastestLaps() {
+      if (!state.user) return [];
+      return must(await sb.rpc('friends_fastest_laps')) || [];
+    },
+
     // ---- friends
     async friends() {
       const me = state.user && state.user.id; if (!me) return { friends: [], incoming: [], outgoing: [] };
