@@ -111,7 +111,7 @@ kbd{background:var(--ink);color:#fff;border-radius:6px;padding:1px 7px;font-weig
 #pause{position:absolute;top:78px;right:12px;pointer-events:auto;background:rgba(10,12,18,.62);color:#fff;width:48px;padding:0;font-size:18px}
 #touch{position:fixed;left:0;right:0;bottom:0;display:flex;justify-content:space-between;align-items:flex-end;padding:0 12px 14px;pointer-events:none;z-index:6}
 #touch button{pointer-events:auto;width:96px;height:96px;border-radius:50%;background:rgba(255,255,255,.22);color:#fff;font-size:34px;border:3px solid rgba(255,255,255,.5);touch-action:none}
-#touch #tb,#touch #tt{width:84px;height:60px;border-radius:16px;font-size:16px;pointer-events:auto}
+#touch #tb,#touch #tt,#touch #th{width:84px;height:60px;border-radius:16px;font-size:16px;pointer-events:auto}
 #touch #tt{background:rgba(162,60,255,.55)}
 #touch #tt[hidden]{display:none}
 .perk{margin-top:6px!important;font-size:13px!important;color:var(--ink)!important}
@@ -127,6 +127,21 @@ body.touch #h-speed{bottom:124px}
 .cupraces li.done::after{content:" ✔"}
 .cupend{display:flex;gap:14px;align-items:center;margin-top:12px;background:#fff4d6;border-radius:14px;padding:12px 14px}
 .cupend .trophy{font-size:56px;line-height:1}
+.tabs .tab{background:#eceff3}
+.tabs .tab.on{background:var(--ink);color:#fff}
+.swatches{display:grid;grid-template-columns:repeat(auto-fill,minmax(120px,1fr));gap:10px}
+.swatch{display:flex;flex-direction:column;align-items:center;gap:4px;padding:10px;border-radius:14px;background:#f2f4f7;border:3px solid transparent}
+.swatch.on{border-color:var(--red);background:#fff4f2}
+.swatch i{display:block;width:100%;height:42px;border-radius:10px;font-style:normal;font-size:28px;line-height:42px;text-align:center}
+.swatch i.horn{background:#fff3d6}
+.swatch small{font-size:12px;font-weight:800;color:var(--muted)}
+.upg{display:flex;align-items:center;gap:10px;background:#f2f4f7;border-radius:14px;padding:10px 14px;margin-top:8px;flex-wrap:wrap}
+.pips{display:flex;gap:6px;margin-top:6px}
+.pips i{display:block;width:34px;height:10px;border-radius:6px;background:#dfe3e8}
+.pips i.on{background:var(--red)}
+.pips i.m{outline:2px dashed var(--gold);outline-offset:1px}
+.stats-big{max-width:420px}
+#touch #th{height:44px;font-size:22px}
 @media(prefers-reduced-motion:reduce){.pop{animation-duration:.01s}}
 </style>
 </head>
@@ -144,7 +159,7 @@ body.touch #h-speed{bottom:124px}
   <div id="msg"></div>
   <div id="pops"></div>
 </div>
-<div id="touch" hidden><button id="tl" aria-label="Left">◀</button><span style="display:flex;flex-direction:column;gap:8px;align-items:center"><button id="tt" hidden>Turbo</button><button id="tb">Brake</button></span><button id="tr" aria-label="Right">▶</button></div>
+<div id="touch" hidden><button id="tl" aria-label="Left">◀</button><span style="display:flex;flex-direction:column;gap:8px;align-items:center"><button id="tt" hidden>Turbo</button><button id="th" aria-label="Horn">📯</button><button id="tb">Brake</button></span><button id="tr" aria-label="Right">▶</button></div>
 <div id="ui"></div>
 <script src="three.min.js"></script>
 <script src="supabase.js"></script>

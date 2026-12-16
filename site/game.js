@@ -61,6 +61,56 @@ const MODES = [
 MODES.splice(1, 0, { id: 'cup', name: 'Championship', blurb: 'Four races in a row against a cup rival. Score points in each race and win a trophy!', picker: true });
 const modeDef = id => MODES.find(m => m.id === id) || MODES[0];
 
+// ---------------------------------------------------------------- unlocks: paint, trails, horns, upgrades
+// Paint, trails and horns are just for looks and sound. Upgrades are small on purpose: a fully upgraded car
+// stays slower than the next car up, and rivals speed up with your car anyway (see the rival speed in update()).
+const PAINTS = [
+  { id: 'stock', name: 'Factory', price: 0 },
+  { id: 'cherry', name: 'Cherry', color: 0xe8261c, accent: 0xffffff, price: 600 },
+  { id: 'lime', name: 'Lime', color: 0x7ed321, accent: 0x1b1b1b, price: 600 },
+  { id: 'ocean', name: 'Ocean', color: 0x1e88e5, accent: 0xffeb3b, price: 600 },
+  { id: 'bubblegum', name: 'Bubblegum', color: 0xff6ec7, accent: 0xffffff, price: 900 },
+  { id: 'midnight', name: 'Midnight', color: 0x1b1f3b, accent: 0x2ff3ff, price: 900 },
+  { id: 'sunset', name: 'Sunset', color: 0xff7a00, accent: 0x7b2ff7, price: 1200 },
+  { id: 'snow', name: 'Snowy', color: 0xf4f6f8, accent: 0xe8261c, price: 1200 },
+  { id: 'bronze', name: 'Bronze', color: 0xcd7f32, accent: 0x3a2410, cup: 'bronze' },
+  { id: 'silver', name: 'Silver', color: 0xc0c6cc, accent: 0x1c1c1c, cup: 'silver' },
+  { id: 'gold', name: 'Gold', color: 0xe0a800, accent: 0x111111, cup: 'gold' },
+  { id: 'galaxy', name: 'Galaxy', color: 0x2a0a5e, accent: 0xffc61a, cup: 'turbo' },
+];
+const TRAILS = [
+  { id: 'none', name: 'No trail', price: 0, cols: [] },
+  { id: 'sparkle', name: 'Sparkles', price: 800, cols: [0xffe14d, 0xffffff, 0xfff2a8], kind: 'spark' },
+  { id: 'bubbles', name: 'Bubbles', price: 1000, cols: [0x9be7ff, 0xd6f6ff, 0xffffff], kind: 'rise' },
+  { id: 'snowflakes', name: 'Snowflakes', price: 1000, cols: [0xffffff, 0xdfefff], kind: 'fall' },
+  { id: 'flames', name: 'Flames', price: 1500, cols: [0xff3d00, 0xff9100, 0xffd600], kind: 'rise' },
+  { id: 'rainbow', name: 'Rainbow', price: 1500, cols: [0xff3b30, 0xff9500, 0xffcc00, 0x34c759, 0x007aff, 0xaf52de], kind: 'line' },
+];
+const HORNS = [
+  { id: 'classic', name: 'Classic beep', price: 0 },
+  { id: 'clown', name: 'Clown honk', price: 500 },
+  { id: 'duck', name: 'Duck quack', price: 500 },
+  { id: 'train', name: 'Train', price: 800 },
+  { id: 'laser', name: 'Laser', price: 800 },
+  { id: 'fanfare', name: 'Fanfare', price: 1200 },
+];
+const UPG = [
+  { id: 'eng', name: 'Engine', what: 'Top speed' },
+  { id: 'grip', name: 'Grip', what: 'Steering' },
+  { id: 'turbo', name: 'Turbo', what: 'Acceleration and Turbo time' },
+];
+const UPG_MAX = 4, UPG_COST = [1000, 2500, 5000, 8000];
+const upgCost = (carId, tier) => Math.round(UPG_COST[tier] * (1 + .25 * CARS.findIndex(c => c.id === carId)) / 50) * 50;
+const hasGold = () => Object.values(save.cups || {}).some(r => r.trophy === 3);
+const paintOpen = pt => !pt.cup || ((save.cups[pt.cup] || {}).trophy || 0) > 0;
+const upgOf = id => Object.assign({ eng: 0, grip: 0, turbo: 0 }, (save.upg || {})[id]);
+// the car as it drives: base stats plus upgrades, painted in the chosen colours
+function carStats(id, paintId) {
+  const d = carDef(id), u = upgOf(id), pt = PAINTS.find(x => x.id === (paintId || (save.look.paint || {})[id])) || PAINTS[0];
+  return { ...d, speed: d.speed + .01 * u.eng, handling: d.handling * (1 - .05 * u.grip), accel: d.accel * (1 + .05 * u.turbo), boostX: .25 * u.turbo,
+    color: pt.color !== undefined ? pt.color : d.color, accent: pt.accent !== undefined ? pt.accent : d.accent };
+}
+
 // ---------------------------------------------------------------- championship cups
 const BOSS = { name: 'Nitro Nova', shape: 'formula', color: 0x16161c, accent: 0xffc61a, dot: '#ffc61a' };
 const CUPS = [
@@ -120,7 +170,8 @@ const fmtLap = t => { const m = Math.floor(t / 60), s = t - m * 60; return m + '
 // ---------------------------------------------------------------- save
 const SAVE_KEY = 'turboLanes.v1';           // guest progress on this device
 const acctKey = uid => 'turboLanes.acct.' + uid; // signed-in player's progress, cached on this device
-const defSave = () => ({ points: 0, owned: ['pebble'], car: 'pebble', circuit: 'meadow', unlocked: {}, stars: {}, best: {}, board: [], name: '', sound: false, music: false, races: 0, tt: {}, cups: {}, cupRun: null });
+const defSave = () => ({ points: 0, owned: ['pebble'], car: 'pebble', circuit: 'meadow', unlocked: {}, stars: {}, best: {}, board: [], name: '', sound: false, music: false, races: 0, tt: {}, cups: {}, cupRun: null,
+  cos: { paint: ['stock'], trail: ['none'], horn: ['classic'] }, look: { paint: {}, trail: 'none', horn: 'classic' }, upg: {} });
 const readLocal = k => { try { const s = JSON.parse(localStorage.getItem(k) || 'null'); return s && typeof s === 'object' ? s : null; } catch (e) { return null; } };
 const writeLocal = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { /* storage unavailable */ } };
 const Online = window.TLOnline || { enabled: false, user: null, onChange() {}, pushSave() {} };
@@ -218,6 +269,15 @@ const Snd = {
   dodge() { this.tone(700, .09, 'triangle', .07, 1100); },
   whoosh() { this.noise(.18, .12, 2500); },
   beep(hi) { this.tone(hi ? 880 : 440, hi ? .6 : .25, 'square', .12); },
+  horn(id) {
+    const T0 = (f, d, type, v, slide, w) => this.tone(f, d, type, v, slide, w);
+    if (id === 'clown') { T0(520, .18, 'sawtooth', .16, 380); T0(520, .22, 'sawtooth', .16, 340, .22); }
+    else if (id === 'duck') { T0(620, .16, 'sawtooth', .14, 300); T0(600, .18, 'sawtooth', .14, 280, .2); }
+    else if (id === 'train') { for (const f of [277, 349, 415]) T0(f, .9, 'sawtooth', .07); }
+    else if (id === 'laser') { T0(1800, .25, 'square', .1, 200); T0(1500, .25, 'square', .08, 150, .18); }
+    else if (id === 'fanfare') [392, 523, 659, 784].forEach((f, i) => T0(f, i === 3 ? .4 : .12, 'square', .1, 0, i * .1));
+    else { T0(400, .35, 'square', .1); T0(505, .35, 'square', .1); }
+  },
   fanfare() { [523, 659, 784, 1047, 784, 1047].forEach((f, i) => this.tone(f, i === 5 ? .6 : .16, 'square', .1, 0, i * .13)); },
   engineOn() {
     if (!this.ctx || this.eng) return;
@@ -673,10 +733,38 @@ function burst(pos, colors, n = 14, power = 9) {
   for (const p of particles) { if (p.life > 0) continue; p.life = .9 + Math.random() * .4; p.m.visible = true; p.m.position.copy(pos); p.m.material.color.set(colors[k % colors.length]); p.v.set((Math.random() - .5) * power, Math.random() * power, (Math.random() - .5) * power); if (++k >= n) break; }
 }
 
+// car trails: a small pool of particles that puff out behind your car
+const trailPool = [];
+{
+  const tg = new T.IcosahedronGeometry(.32, 0);
+  for (let i = 0; i < 90; i++) { const m = new T.Mesh(tg, new T.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: .9, depthWrite: false })); m.visible = false; scene.add(m); trailPool.push({ m, v: new T.Vector3(), life: 0, max: 1 }); }
+}
+let trailAcc = 0, trailK = 0, trailIdx = 0;
+const tmpTrail = new T.Vector3();
+function updateTrail(dt, R) {
+  const tr = TRAILS.find(t => t.id === save.look.trail);
+  if (tr && tr.cols.length && R && (R.state === 'race' || R.state === 'finished') && R.p.speed > 6) {
+    trailAcc += dt * (tr.kind === 'line' ? 60 : 32);
+    while (trailAcc >= 1) {
+      trailAcc--; const q = trailPool[trailIdx = (trailIdx + 1) % trailPool.length];
+      R.p.m.localToWorld(tmpTrail.set((Math.random() - .5) * (tr.kind === 'line' ? .3 : 1.4), tr.kind === 'line' ? .5 : .6 + Math.random() * .4, -2.4));
+      q.m.position.copy(tmpTrail); q.m.visible = true; q.m.material.color.set(tr.cols[trailK++ % tr.cols.length]);
+      q.max = q.life = tr.kind === 'line' ? .55 : .8;
+      q.v.set((Math.random() - .5) * 1.5, tr.kind === 'rise' ? 2.5 + Math.random() * 2 : tr.kind === 'fall' ? -1.5 : tr.kind === 'spark' ? (Math.random() - .3) * 4 : 0, (Math.random() - .5) * 1.5);
+    }
+  }
+  for (const q of trailPool) if (q.life > 0) {
+    q.life -= dt; q.m.position.addScaledVector(q.v, dt); const k = Math.max(0, q.life / q.max); q.m.scale.setScalar(.35 + .9 * k); q.m.material.opacity = .9 * k;
+    if (q.life <= 0) q.m.visible = false;
+  }
+}
+function clearTrail() { for (const q of trailPool) { q.life = 0; q.m.visible = false; } }
+let hornCd = 0;
+function honk() { if (!race || mode !== 'race' || hornCd > 0) return; hornCd = .6; Snd.horn(save.look.horn); }
 function clearDyn() { while (dyn.children.length) dyn.remove(dyn.children[0]); }
 
 function startRace(cid, n, opts = {}) {
-  const mods = normMods(opts.mods, cid), c = circVariant(cid, mods), car = carDef(save.car), lv = LV(n), modeId = modeDef(opts.mode).id, tt = modeId === 'tt', elim = modeId === 'elim';
+  const mods = normMods(opts.mods, cid), c = circVariant(cid, mods), car = carStats(save.car), lv = LV(n), modeId = modeDef(opts.mode).id, tt = modeId === 'tt', elim = modeId === 'elim';
   const cfg = { mode: modeId, circuit: cid, level: n, mods, cup: opts.cup }, key = trackKey(cid, n, mods), extra = modReact(mods);
   save.circuit = cid; persist();
   buildWorld(c); clearDyn();
@@ -738,10 +826,10 @@ function startRace(cid, n, opts = {}) {
   race = {
     cfg, key, tt, elim, elimK: 1, cup, mods, c, car, lv, base, top, laps, finish: laps * track.L, rows, coins, pws, rivals, ghosts, state: 'countdown', cd: 3, time: 0, endT: 0,
     p: { dist: 0, lane: 1, d: 0, speed: 0, m: pm, sh, flame, boost: 0, invuln: 0, shield: car.id === 'pebble', magnet: 0, lastChange: -9, roll: 0, recover: 0, p2p: car.id === 'vortex' ? 1 : 0 },
-    coinsN: 0, coinV: car.id === 'zip' ? 20 : 10, boostT: car.id === 'blaze' ? 6 : 3, dodges: 0, smashes: 0, crashes: 0, lapCrashes: 0, cleanLaps: 0, lap: 1, shake: 0, place: tt ? 1 : 4, lastBeep: 4, fov: 0,
+    coinsN: 0, coinV: car.id === 'zip' ? 20 : 10, boostT: (car.id === 'blaze' ? 6 : 3) + car.boostX, dodges: 0, smashes: 0, crashes: 0, lapCrashes: 0, cleanLaps: 0, lap: 1, shake: 0, place: tt ? 1 : 4, lastBeep: 4, fov: 0,
     lapStart: 0, lapTimes: [], rec: { ts: [], ds: [] }, bestLap: null, prevBest: tt && save.tt[key] ? save.tt[key].best : 0,
   };
-  mode = 'race'; ui(''); $('#hud').hidden = false; $('#touch').hidden = !isTouch; $('#tt').hidden = car.id !== 'vortex';
+  clearTrail(); mode = 'race'; ui(''); $('#hud').hidden = false; $('#touch').hidden = !isTouch; $('#tt').hidden = car.id !== 'vortex';
   $('#hl-pos').textContent = tt ? 'vs ghost' : 'Position'; $('#hl-coins').textContent = tt ? 'This lap' : 'Coins'; $('#hl-score').textContent = tt ? 'Best lap' : 'Score';
   Snd.init(); Snd.engineOn(); msg('3');
   if (cup) popup(TAUNTS[rivals[cup.rival].name].start, true);
@@ -1213,15 +1301,44 @@ function show(screen) {
     document.querySelectorAll('canvas[data-prev]').forEach(cv => trackPreview(circDef(cv.dataset.prev), cv));
     if (tt && Online.user) loadFriendGhosts(trackKey(c.id, lv.n, view.mods));
   } else if (screen === 'garage') {
-    const sel = carDef(view.garageSel); setMenuScene(save.circuit, sel.id, 'garage');
-    const owned = save.owned.includes(sel.id);
+    const tab = view.gtab || 'cars', sel = carDef(view.garageSel), owned = save.owned.includes(sel.id);
+    if (tab !== 'paint') view.previewPaint = null;
+    setMenuScene(save.circuit, sel.id, 'garage');
+    const tabs = [['cars', 'Cars'], ['paint', 'Paint'], ['trails', 'Trails'], ['horns', 'Horns'], ['upg', 'Upgrades']].map(([id, nm]) => `<button class="tab ${tab === id ? 'on' : ''}" data-gtab="${id}">${nm}</button>`).join('');
+    const hex = c => '#' + new T.Color(c).getHexString();
+    let body = '', foot = '';
+    const buyFoot = (it, kind) => it && !save.cos[kind].includes(it.id) ? (it.cup ? `<span class="muted" style="font-weight:800">Win any trophy in the ${esc(cupDef(it.cup).name)} to unlock ${esc(it.name)}.</span>`
+      : `<button class="go" data-act="buyitem" data-kind="${kind}" data-id="${it.id}" ${save.points < it.price ? 'disabled' : ''}>Buy ${esc(it.name)} for ★ ${fmtN(it.price)}</button>${save.points < it.price ? `<span class="muted" style="font-weight:700">You need ${fmtN(it.price - save.points)} more points.</span>` : ''}`) : '';
+    if (tab === 'cars') {
+      body = `<div class="cards">${CARS.map(c => { const own = save.owned.includes(c.id), cs = own ? carStats(c.id) : c; return `<button class="card ${c.id === sel.id ? 'on' : ''} ${own ? '' : 'locked'}" data-car="${c.id}"><h3 style="color:${hex(cs.color)}">${esc(c.name)}</h3>${statBars(cs)}<p class="perk"><b>${esc(c.perk)}:</b> ${esc(c.perkTxt)}</p>
+        <span class="tag ${own ? '' : 'gold'}">${c.id === save.car ? 'Driving' : own ? 'Owned' : '★ ' + fmtN(c.price)}</span></button>`; }).join('')}</div>`;
+      foot = `<span class="muted" style="font-weight:800">${esc(sel.blurb)} Special: ${esc(sel.perk)}.</span><div class="spacer"></div>
+      ${owned ? (sel.id === save.car ? `<button class="go" data-go="modes">Race with ${esc(sel.name)}</button>` : `<button class="go" data-act="drive">Drive ${esc(sel.name)}</button>`)
+        : `<button class="go" data-act="buy" ${save.points < sel.price ? 'disabled' : ''}>Buy for ★ ${fmtN(sel.price)}</button>`}`
+        + (!owned && save.points < sel.price ? `<span class="muted" style="font-weight:700;width:100%;text-align:right">You need ${fmtN(sel.price - save.points)} more points. Win races to earn them!</span>` : '');
+    } else if (!owned) {
+      body = `<p class="info">Buy ${esc(sel.name)} first, or pick a car you own in the Cars tab.</p>`;
+    } else if (tab === 'paint') {
+      const cur = (save.look.paint || {})[sel.id] || 'stock', pv = PAINTS.find(x => x.id === view.previewPaint);
+      body = `<p class="muted" style="margin:0 0 8px;font-weight:700">Paint for <b>${esc(sel.name)}</b>. Buy a colour once, use it on every car.</p><div class="swatches">${PAINTS.map(pt => { const own = save.cos.paint.includes(pt.id), open = paintOpen(pt), c1 = pt.color !== undefined ? pt.color : sel.color, c2 = pt.accent !== undefined ? pt.accent : sel.accent;
+        return `<button class="swatch ${(view.previewPaint || cur) === pt.id ? 'on' : ''}" data-paint="${pt.id}" ${open ? '' : 'disabled'}><i style="background:linear-gradient(135deg,${hex(c1)} 60%,${hex(c2)} 60%)"></i><b>${esc(pt.name)}</b><small>${pt.id === cur ? 'On your car' : own ? 'Owned' : pt.cup ? '🏆 ' + esc(cupDef(pt.cup).name) : '★ ' + fmtN(pt.price)}</small></button>`; }).join('')}</div>`;
+      foot = `<div class="spacer"></div>` + buyFoot(pv, 'paint');
+    } else if (tab === 'trails' || tab === 'horns') {
+      const kind = tab === 'trails' ? 'trail' : 'horn', list = tab === 'trails' ? TRAILS : HORNS, cur = save.look[kind], pv = list.find(x => x.id === view.previewItem);
+      body = `<p class="muted" style="margin:0 0 8px;font-weight:700">${tab === 'trails' ? 'A trail puffs out behind your car while you race.' : `Honk with <kbd>H</kbd>${isTouch ? ' or the 📯 button' : ''} while you race. Tap one to hear it.`}</p><div class="swatches">${list.map(it => { const own = save.cos[kind].includes(it.id);
+        return `<button class="swatch ${(view.previewItem || cur) === it.id ? 'on' : ''}" data-item="${it.id}" data-kind="${kind}">${kind === 'trail' ? `<i style="background:${it.cols.length ? `linear-gradient(90deg,${it.cols.map(hex).join(',')})` : '#dfe3e8'}"></i>` : '<i class="horn">📯</i>'}<b>${esc(it.name)}</b><small>${it.id === cur ? 'Using' : own ? 'Owned' : '★ ' + fmtN(it.price)}</small></button>`; }).join('')}</div>`;
+      foot = `<div class="spacer"></div>` + buyFoot(pv, kind);
+    } else {
+      const u = upgOf(sel.id), gold = hasGold();
+      body = `<p class="muted" style="margin:0 0 8px;font-weight:700">Upgrades for <b>${esc(sel.name)}</b>. Small boosts: rivals speed up a little too, so races stay close.${gold ? '' : ' The 4th level of each upgrade needs a gold trophy from any cup.'}</p>
+        <div class="stats-big">${statBars(carStats(sel.id))}</div>
+        ${UPG.map(g => { const t = u[g.id], cost = t < UPG_MAX ? upgCost(sel.id, t) : 0, lockM = t === 3 && !gold;
+          return `<div class="upg"><div><b>${g.name}</b> <span class="muted">${g.what}</span><div class="pips">${Array.from({ length: UPG_MAX }, (_, k) => `<i class="${k < t ? 'on' : ''} ${k === 3 ? 'm' : ''}"></i>`).join('')}</div></div><div class="spacer"></div>
+          ${t >= UPG_MAX ? '<span class="tag">Maxed!</span>' : lockM ? '<span class="tag">🔒 Needs a gold trophy</span>' : `<button class="go" data-upg="${g.id}" ${save.points < cost ? 'disabled' : ''}>Upgrade ★ ${fmtN(cost)}</button>`}</div>`; }).join('')}`;
+    }
     ui(`<div class="panel garage"><div class="bar"><h2 style="margin:0">Garage</h2><div class="spacer"></div>${walletHtml()}</div>
-      <div class="cards" style="margin-top:12px">${CARS.map(c => { const own = save.owned.includes(c.id); return `<button class="card ${c.id === sel.id ? 'on' : ''} ${own ? '' : 'locked'}" data-car="${c.id}"><h3 style="color:#${new T.Color(c.color).getHexString()}">${esc(c.name)}</h3>${statBars(c)}<p class="perk"><b>${esc(c.perk)}:</b> ${esc(c.perkTxt)}</p>
-        <span class="tag ${own ? '' : 'gold'}">${c.id === save.car ? 'Driving' : own ? 'Owned' : '★ ' + fmtN(c.price)}</span></button>`; }).join('')}</div>
-      <div class="bar end"><span class="muted" style="font-weight:800">${esc(sel.blurb)} Special: ${esc(sel.perk)}.</span><div class="spacer"></div><button data-go="title">Menu</button>
-      ${owned ? (sel.id === save.car ? `<button class="go" data-go="circuit">Race with ${esc(sel.name)}</button>` : `<button class="go" data-act="drive">Drive ${esc(sel.name)}</button>`)
-        : `<button class="go" data-act="buy" ${save.points < sel.price ? 'disabled' : ''}>Buy for ★ ${fmtN(sel.price)}</button>`}</div>
-      ${!owned && save.points < sel.price ? `<p class="muted" style="margin:6px 0 0;text-align:right;font-weight:700">You need ${fmtN(sel.price - save.points)} more points. Win races to earn them!</p>` : ''}</div>`);
+      <div class="bar tabs" style="margin:10px 0 12px">${tabs}</div>${body}
+      <div class="bar end"><button data-go="title">Menu</button>${foot}</div></div>`);
   } else if (screen === 'board') {
     setMenuScene(save.circuit, save.car, 'orbit');
     const onlineBoard = Online.user ? `<h3 style="margin:4px 0 8px">You and your friends</h3><div id="fboard"><p class="muted">Loading…</p></div><h3 style="margin:18px 0 8px">Fastest Time Trial laps</h3><div id="flaps"><p class="muted">Loading…</p></div><h3 style="margin:18px 0 8px">On this device</h3>`
@@ -1268,6 +1385,7 @@ function show(screen) {
       <h3>Track modifiers</h3><ul>${MODS.map(m => `<li><b>${m.icon} ${esc(m.name)}</b>: ${esc(m.blurb)} Unlocks at ${m.stars} ★ on a circuit.</li>`).join('')}<li>Each modifier adds 10% to your points. Night and Rain give you a little extra time to react.</li></ul>
       <h3>Power-ups</h3><ul><li><b style="color:#ff7a00">Turbo</b>: a burst of speed. You smash through anything for 3 seconds.</li><li><b style="color:#0aa6dd">Shield</b>: blocks your next crash.</li><li><b style="color:#ff2d55">Magnet</b>: pulls in coins from every lane for 8 seconds.</li></ul>
       <h3>Car specials</h3><ul>${CARS.map(c => `<li><b>${esc(c.name)} · ${esc(c.perk)}</b>: ${esc(c.perkTxt)}</li>`).join('')}</ul>
+      <h3>Garage</h3><ul><li>Spend points on new cars, paint, trails and horns (press <kbd>H</kbd> to honk).</li><li>Upgrades make a car a little faster, steer quicker or boost longer. Rivals speed up a bit too, so races stay fair and close.</li><li>Trophies from the cups unlock special paints.</li></ul>
       <h3>Points</h3><ul><li>1st place 1,000 · 2nd 650 · 3rd 400 · 4th 200</li><li>Coin 10 · last-second dodge 25 · Turbo smash or bash 50 · lap with no crash 250</li><li>Higher levels multiply your score. Spend points on faster cars in the Garage.</li><li>Stars: 3 for winning with at most one crash, 2 for winning, 1 for the podium.</li></ul>
       <div class="bar end"><button data-go="title">Back</button></div></div>`);
   }
@@ -1370,7 +1488,7 @@ function resume() { if (mode !== 'paused') return; mode = 'race'; ui(''); Snd.en
 let menuStyle = 'orbit', orbitA = 0;
 function setMenuScene(cid, carId, style, mods) {
   buildWorld(mods && mods.length ? circVariant(cid, mods) : circDef(cid)); clearDyn();
-  menuCar = makeCar(carDef(carId)); menuCarId = carId; dyn.add(menuCar); placeOn(menuCar, 0, 0);
+  menuCar = makeCar(carStats(carId, view.previewPaint)); menuCarId = carId; dyn.add(menuCar); placeOn(menuCar, 0, 0);
   menuStyle = style;
 }
 function renderMenu(dt) {
@@ -1392,10 +1510,29 @@ $('#ui').addEventListener('click', async e => {
   const b = e.target.closest('button'); if (!b) return;
   if (b.dataset.accept) { b.disabled = true; Online.accept(b.dataset.accept).then(loadFriends, x => { $('#ferr').textContent = x.message; b.disabled = false; }); return; }
   if (b.dataset.remove) { if (b.dataset.confirm && !armed(b, 'Tap again to remove')) return; b.disabled = true; Online.remove(b.dataset.remove).then(loadFriends, x => { $('#ferr').textContent = x.message; b.disabled = false; }); return; }
-  if (b.dataset.go) { if (b.dataset.go === 'garage') view.garageSel = save.car; if (b.dataset.go === 'circuit') view.circuit = save.circuit; show(b.dataset.go); return; }
+  if (b.dataset.go) { if (b.dataset.go === 'garage') { view.garageSel = save.car; view.gtab = 'cars'; } if (b.dataset.go === 'circuit') view.circuit = save.circuit; show(b.dataset.go); return; }
   if (b.dataset.circ) { view.circuit = b.dataset.circ; save.circuit = b.dataset.circ; persist(); view.level = unlockedLv(view.circuit); show('circuit'); return; }
   if (b.dataset.lv) { view.level = +b.dataset.lv; show('circuit'); return; }
   if (b.dataset.car) { view.garageSel = b.dataset.car; show('garage'); return; }
+  if (b.dataset.gtab) { view.gtab = b.dataset.gtab; view.previewItem = null; view.previewPaint = null; show('garage'); return; }
+  if (b.dataset.paint) {
+    const pt = PAINTS.find(x => x.id === b.dataset.paint);
+    if (save.cos.paint.includes(pt.id) || (pt.cup && paintOpen(pt))) { if (!save.cos.paint.includes(pt.id)) save.cos.paint.push(pt.id); save.look.paint = { ...save.look.paint, [view.garageSel]: pt.id }; view.previewPaint = null; persist(); }
+    else view.previewPaint = pt.id;
+    show('garage'); return;
+  }
+  if (b.dataset.item) {
+    const kind = b.dataset.kind, id = b.dataset.item;
+    if (kind === 'horn') Snd.horn(id);
+    if (save.cos[kind].includes(id)) { save.look[kind] = id; view.previewItem = null; persist(); } else view.previewItem = id;
+    show('garage'); return;
+  }
+  if (b.dataset.upg) {
+    const id = view.garageSel, g = b.dataset.upg, u = upgOf(id), t = u[g];
+    if (!save.owned.includes(id) || t >= UPG_MAX || (t === 3 && !hasGold())) return;
+    const cost = upgCost(id, t); if (save.points < cost) return;
+    save.points -= cost; u[g] = t + 1; save.upg = { ...save.upg, [id]: u }; persist(); Snd.power(); show('garage'); return;
+  }
   if (b.dataset.fghost) { const u = b.dataset.fghost; if (fg.pick.has(u)) fg.pick.delete(u); else if (fg.pick.size < MAX_FG) fg.pick.add(u); loadFriendGhosts(fg.key); return; }
   if (b.dataset.mod) { const m = b.dataset.mod; view.mods = view.mods.includes(m) ? view.mods.filter(x => x !== m) : [...view.mods, m]; show('circuit'); return; }
   if (b.dataset.mode) { if (b.dataset.mode === 'cup') { show('cups'); return; } view.mode = b.dataset.mode; view.circuit = save.circuit; show('circuit'); return; }
@@ -1421,6 +1558,13 @@ $('#ui').addEventListener('click', async e => {
   }
   else if (a === 'sound' || a === 'music') { save[a] = !save[a]; persist(); Snd.apply(); b.textContent = (a === 'sound' ? 'Sound: ' : 'Music: ') + (save[a] ? 'on' : 'off'); }
   else if (a === 'buy') { const c = carDef(view.garageSel); if (save.points >= c.price && !save.owned.includes(c.id)) { save.points -= c.price; save.owned.push(c.id); save.car = c.id; persist(); Snd.power(); show('garage'); } }
+  else if (a === 'buyitem') {
+    const kind = b.dataset.kind, id = b.dataset.id, list = kind === 'paint' ? PAINTS : kind === 'trail' ? TRAILS : HORNS, it = list.find(x => x.id === id);
+    if (!it || it.cup || save.cos[kind].includes(id) || save.points < it.price) return;
+    save.points -= it.price; save.cos[kind].push(id);
+    if (kind === 'paint') save.look.paint = { ...save.look.paint, [view.garageSel]: id }; else save.look[kind] = id;
+    view.previewItem = null; view.previewPaint = null; persist(); Snd.power(); show('garage');
+  }
   else if (a === 'drive') { save.car = view.garageSel; persist(); show('garage'); }
   else if (a === 'savebest') {
     const R = race, nm = ($('#nm').value || '').trim().slice(0, 12) || 'Racer';
@@ -1436,13 +1580,14 @@ addEventListener('keydown', e => {
   if (k === 'ArrowLeft' || k === 'a' || k === 'A') { steer(-1); e.preventDefault(); }
   else if (k === 'ArrowRight' || k === 'd' || k === 'D') { steer(1); e.preventDefault(); }
   else if (k === 'ArrowDown' || k === 's' || k === 'S') { input.brake = true; e.preventDefault(); }
+  else if (k === 'h' || k === 'H') honk();
   else if (k === 'p' || k === 'P' || k === 'Escape') { mode === 'paused' ? resume() : pauseGame(); }
   else if ((k === ' ' || k === 'ArrowUp' || k === 'w' || k === 'W') && mode === 'race') { e.preventDefault(); pushToPass(); }
 });
 addEventListener('keyup', e => { const k = e.key; if (k === 'ArrowDown' || k === 's' || k === 'S') input.brake = false; });
 $('#view').addEventListener('pointerdown', e => { if (mode !== 'race') return; steer(e.clientX < innerWidth / 2 ? -1 : 1); });
 const hold = (id, on, off) => { const b = $(id); b.addEventListener('pointerdown', e => { e.preventDefault(); e.stopPropagation(); on(); }); if (off) for (const ev of ['pointerup', 'pointercancel', 'pointerleave']) b.addEventListener(ev, off); };
-hold('#tt', () => pushToPass()); hold('#tl', () => steer(-1)); hold('#tr', () => steer(1)); hold('#tb', () => { input.brake = true; }, () => { input.brake = false; });
+hold('#tt', () => pushToPass()); hold('#th', () => honk()); hold('#tl', () => steer(-1)); hold('#tr', () => steer(1)); hold('#tb', () => { input.brake = true; }, () => { input.brake = false; });
 $('#pause').addEventListener('click', () => pauseGame());
 document.addEventListener('visibilitychange', () => { if (document.hidden) pauseGame(); });
 addEventListener('blur', () => { input.brake = false; });
@@ -1456,6 +1601,8 @@ function frame(now) {
   step(dt, now / 1000);
 }
 function step(dt, t, draw = true) {
+  hornCd = Math.max(0, hornCd - dt);
+  updateTrail(mode === 'race' ? dt : 0, race && mode === 'race' ? race : null);
   if (race && mode === 'race') { update(dt); renderRace(dt, t); camera.clearViewOffset(); }
   else if (race && mode === 'paused') renderRace(0, t);
   else renderMenu(dt);
