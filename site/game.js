@@ -110,6 +110,10 @@ function carStats(id, paintId) {
   return { ...d, speed: d.speed + .01 * u.eng, handling: d.handling * (1 - .05 * u.grip), accel: d.accel * (1 + .05 * u.turbo), boostX: .25 * u.turbo,
     color: pt.color !== undefined ? pt.color : d.color, accent: pt.accent !== undefined ? pt.accent : d.accent };
 }
+// a car's special (Bubble Lap, Coin Collector...). Friend races with equal cars switch the specials off.
+const perk = (car, id) => !car.noPerks && car.id === id;
+// friend races with "equal cars": everyone gets the same middle-of-the-road car, so the best driver wins
+const EQUAL_CAR = { speed: 1.1, handling: .2, accel: 1.3, boostX: 0, noPerks: true };
 
 // ---------------------------------------------------------------- championship cups
 const BOSS = { name: 'Nitro Nova', shape: 'formula', color: 0x16161c, accent: 0xffc61a, dot: '#ffc61a' };
@@ -764,18 +768,21 @@ function honk() { if (!race || mode !== 'race' || hornCd > 0) return; hornCd = .
 function clearDyn() { while (dyn.children.length) dyn.remove(dyn.children[0]); }
 
 function startRace(cid, n, opts = {}) {
-  const mods = normMods(opts.mods, cid), c = circVariant(cid, mods), car = carStats(save.car), lv = LV(n), modeId = modeDef(opts.mode).id, tt = modeId === 'tt', elim = modeId === 'elim';
+  const mp = opts.mp || null, mods = normMods(opts.mods, cid), c = circVariant(cid, mods), lv = LV(n), modeId = mp ? 'mp' : modeDef(opts.mode).id, tt = modeId === 'tt', elim = modeId === 'elim';
+  const car = mp && mp.equal ? { ...carStats(save.car), ...EQUAL_CAR } : carStats(save.car);
   const cfg = { mode: modeId, circuit: cid, level: n, mods, cup: opts.cup }, key = trackKey(cid, n, mods), extra = modReact(mods);
   save.circuit = cid; persist();
   buildWorld(c); clearDyn();
   const base = lv.speed, top = base * car.speed;
   const cup = modeId === 'cup' ? cupDef(opts.cup) : null;
-  const laps = tt ? TT_LAPS : elim ? RIVALS.length : lv.laps, rnd = tt ? mkRng('tt:' + key) : Math.random;
+  // friend races: every device builds the same layout from the lobby's seed
+  const laps = tt ? TT_LAPS : elim ? RIVALS.length : lv.laps, rnd = tt ? mkRng('tt:' + key) : mp ? mkRng('mp:' + mp.seed + ':' + key) : Math.random;
   let rowsRaw;
   if (tt) { // the same lap layout repeated, built for the hardest case so it is fair for every car
     const one = lapRows(track.L, lv, base * TT_GEN_SPEED, TT_GEN_LANE, rnd, extra);
     rowsRaw = []; for (let k = 0; k < laps; k++) one.forEach((r, i) => rowsRaw.push({ ...r, dist: r.dist + k * track.L, lapIdx: i }));
-  } else rowsRaw = genRows(track.L, { ...lv, laps }, top, car.handling, Math.random, extra); // cover every lap of this race (Elimination can be longer than the level)
+  } else if (mp) rowsRaw = genRows(track.L, lv, base * TT_GEN_SPEED, TT_GEN_LANE, rnd, extra); // built for the fastest car with the slowest steering, so it is fair for every friend's car
+  else rowsRaw = genRows(track.L, { ...lv, laps }, top, car.handling, Math.random, extra); // cover every lap of this race (Elimination can be longer than the level)
   const obsMat = c.th.night ? matGlow : matVC; // obstacles glow after dark so they are easy to see
   const obsTypes = c.th.obs, typeOf = {};
   const rows = rowsRaw.map((r, ri) => ({ ...r, items: r.blocked.map(l => {
@@ -792,18 +799,18 @@ function startRace(cid, n, opts = {}) {
     const lapPw = rows.filter(r => r.dist < track.L).map((r, i) => i > 2 && i % 6 === 3 ? { lapDist: r.dist, lane: r.free[(rnd() * r.free.length) | 0], type: rnd() < .7 ? 'boost' : 'shield' } : null).filter(Boolean);
     for (let k = 0; k < laps; k++) for (const w of lapPw) pws.push(mkPw(w.lapDist + k * track.L, w.lane, w.type));
   } else rows.forEach((r, i) => {
-    if (i % 2 === 0 || Math.random() < .35) {
-      const lane = r.free[(Math.random() * r.free.length) | 0], span = r.dist - prevD, cnt = clamp(Math.floor(span / 9), 3, 6);
+    if (i % 2 === 0 || rnd() < .35) {
+      const lane = r.free[(rnd() * r.free.length) | 0], span = r.dist - prevD, cnt = clamp(Math.floor(span / 9), 3, 6);
       for (let k = 0; k < cnt; k++) { const dist = r.dist - 9 - k * 7; if (dist < prevD + 6) break; coins.push(mkCoin(dist, lane)); }
     }
     if (i > 2 && i % 6 === 3) {
-      const types = ['boost', 'shield', 'magnet', 'boost'], type = types[(Math.random() * types.length) | 0];
-      const lane = r.free[(Math.random() * r.free.length) | 0]; pws.push(mkPw(r.dist, lane, type));
+      const types = ['boost', 'shield', 'magnet', 'boost'], type = types[(rnd() * types.length) | 0];
+      const lane = r.free[(rnd() * r.free.length) | 0]; pws.push(mkPw(r.dist, lane, type));
     }
     prevD = r.dist;
   });
   const pm = makeCar(car); dyn.add(pm);
-  const rivals = tt ? [] : cupRivals(cup).map((rv, i) => {
+  const rivals = tt || mp ? [] : cupRivals(cup).map((rv, i) => {
     const m = makeCar(rv); dyn.add(m);
     const fl = new T.Mesh(new T.ConeGeometry(.45, 2.2, 8), new T.MeshBasicMaterial({ color: 0xff9a1f })); fl.rotation.x = -Math.PI / 2; fl.position.set(0, .8, -3.0); fl.visible = false; m.userData.tilt.add(fl); m.userData.flame = fl;
     let mult = lv.rival[i];
@@ -824,12 +831,13 @@ function startRace(cid, n, opts = {}) {
     for (const g of opts.ghosts || []) { const d = decodeGhost(g.data); if (d) ghosts.push(mkGhost(g, d)); }
   }
   race = {
-    cfg, key, tt, elim, elimK: 1, cup, mods, c, car, lv, base, top, laps, finish: laps * track.L, rows, coins, pws, rivals, ghosts, state: 'countdown', cd: 3, time: 0, endT: 0,
-    p: { dist: 0, lane: 1, d: 0, speed: 0, m: pm, sh, flame, boost: 0, invuln: 0, shield: car.id === 'pebble', magnet: 0, lastChange: -9, roll: 0, recover: 0, p2p: car.id === 'vortex' ? 1 : 0 },
-    coinsN: 0, coinV: car.id === 'zip' ? 20 : 10, boostT: (car.id === 'blaze' ? 6 : 3) + car.boostX, dodges: 0, smashes: 0, crashes: 0, lapCrashes: 0, cleanLaps: 0, lap: 1, shake: 0, place: tt ? 1 : 4, lastBeep: 4, fov: 0,
+    cfg, key, tt, elim, elimK: 1, mp, peers: [], netT: 0, cup, mods, c, car, lv, base, top, laps, finish: laps * track.L, rows, coins, pws, rivals, ghosts, state: 'countdown', cd: 3, time: 0, endT: 0,
+    p: { dist: 0, lane: 1, d: 0, speed: 0, m: pm, sh, flame, boost: 0, invuln: 0, shield: perk(car, 'pebble'), magnet: 0, lastChange: -9, roll: 0, recover: 0, p2p: perk(car, 'vortex') ? 1 : 0 },
+    coinsN: 0, coinV: perk(car, 'zip') ? 20 : 10, boostT: (perk(car, 'blaze') ? 6 : 3) + car.boostX, dodges: 0, smashes: 0, crashes: 0, lapCrashes: 0, cleanLaps: 0, lap: 1, shake: 0, place: tt ? 1 : mp ? 1 + mp.peers.length : 4, lastBeep: 4, fov: 0,
     lapStart: 0, lapTimes: [], rec: { ts: [], ds: [] }, bestLap: null, prevBest: tt && save.tt[key] ? save.tt[key].best : 0,
   };
-  clearTrail(); mode = 'race'; ui(''); $('#hud').hidden = false; $('#touch').hidden = !isTouch; $('#tt').hidden = car.id !== 'vortex';
+  if (mp) race.peers = mp.peers.map(x => ({ id: x.id, name: x.name, m: null, car: '', dist: 0, d: laneOff(1), v: 0, base: 0, at: 0, fin: 0, left: false }));
+  clearTrail(); mode = 'race'; ui(''); $('#hud').hidden = false; $('#touch').hidden = !isTouch; $('#tt').hidden = !perk(car, 'vortex');
   $('#hl-pos').textContent = tt ? 'vs ghost' : 'Position'; $('#hl-coins').textContent = tt ? 'This lap' : 'Coins'; $('#hl-score').textContent = tt ? 'Best lap' : 'Score';
   Snd.init(); Snd.engineOn(); msg('3');
   if (cup) popup(TAUNTS[rivals[cup.rival].name].start, true);
@@ -886,7 +894,7 @@ function knock(it, row, speed) {
 }
 function crashPlayer(text) {
   const R = race, p = R.p;
-  p.speed *= R.car.id === 'comet' ? .65 : .3; if (R.car.id === 'comet') p.recover = 2;
+  p.speed *= perk(R.car, 'comet') ? .65 : .3; if (perk(R.car, 'comet')) p.recover = 2;
   p.invuln = 1.6; R.crashes++; R.lapCrashes++; R.shake = .5; Snd.crash(); popup(text);
 }
 // Elimination: each time the leading car completes a lap, the last car still racing is knocked out
@@ -967,14 +975,15 @@ function update(dt) {
       if (R.tt) popup('Lap ' + (lap - 1) + ': ' + fmtLap(R.lapTimes[R.lapTimes.length - 1]));
       else if (R.lapCrashes === 0) { R.cleanLaps++; popup('Clean lap! +250'); }
       R.lapCrashes = 0; R.lap = lap;
-      if (R.car.id === 'pebble' && !p.shield) { p.shield = true; popup('Bubble Lap: free Shield!'); }
-      if (R.car.id === 'vortex') p.p2p = 1;
+      if (perk(R.car, 'pebble') && !p.shield) { p.shield = true; popup('Bubble Lap: free Shield!'); }
+      if (perk(R.car, 'vortex')) p.p2p = 1;
       msg(lap === R.laps ? 'Final lap!' : 'Lap ' + lap, 1400, true); Snd.power();
     }
     if (p.dist >= R.finish && !R.elim) {
       lapDone(R, R.finish);
       if (R.lapCrashes === 0) { R.cleanLaps++; }
       R.place = 1 + R.rivals.filter(r => r.finished).length;
+      if (R.mp) { R.finT = R.lapStart; R.place = 1 + R.peers.filter(x => x.fin && x.fin < R.finT).length; mpFinished(R); }
       R.state = 'finished'; R.endT = 2.4; msg(R.tt ? 'Finish!' : R.place === 1 ? 'You win!' : 'Finish!', 2300, true); Snd.fanfare();
     }
   }
@@ -1080,6 +1089,7 @@ function update(dt) {
     }
   }
   if (racing) R.place = 1 + R.rivals.filter(r => !r.out && r.dist > p.dist).length;
+  if (R.mp) mpUpdate(R, dt, racing);
   if (racing && R.elim) elimCheck(R);
 
   // particles
@@ -1104,6 +1114,7 @@ function renderRace(dt, now) {
     car(r.m, r.dist, r.d, 0, false); r.m.userData.flame.visible = r.boost > 0;
     r.m.userData.tilt.rotation.y += r.spin * 9;
   }
+  for (const x of R.peers) { if (!x.m) continue; x.m.visible = !x.left && x.dist < R.finish + 150; if (x.m.visible) car(x.m, x.dist, x.d, 0, false); }
   // ghosts replay their lap, starting again each time you start a lap
   const tl = R.time - R.lapStart, showG = R.state === 'race' || R.state === 'countdown';
   for (const g of R.ghosts) {
@@ -1153,6 +1164,7 @@ function hud() {
   const dot = (dist, col, r) => { const [a, b] = miniXf(track.frame(dist, F3).pos); x.fillStyle = col; x.beginPath(); x.arc(a, b, r, 0, 6.283); x.fill(); };
   for (const rv of R.rivals) if (!rv.out) dot(rv.dist, rv.dot, 8);
   for (const g of R.ghosts) if (g.m.visible) dot(g.dist, 'rgba(255,255,255,.6)', 7);
+  for (const x of R.peers) if (x.m && x.m.visible) dot(x.dist, x.dot, 8);
   dot(p.dist, '#fff', 11); dot(p.dist, '#' + new T.Color(R.car.color).getHexString(), 8);
 }
 
@@ -1197,10 +1209,11 @@ function showResults() {
   if (classic && Online.user && total > 0) Online.submitScore(cid, n, total, R.car.name).catch(e => console.warn('score upload failed', e));
   const qualifies = classic && total > 0 && (save.board.length < 10 || total > save.board[save.board.length - 1].score);
   R.result = { total, stars, key };
+  if (R.mp) setTimeout(mpStandings, 0);
   Snd.engineOff();
   $('#hud').hidden = true; $('#touch').hidden = true; hideMsg();
   ui(`<div class="panel">
-    <div class="res-top"><div class="place">${ord(R.place)}</div><div><h2 style="margin:0">${R.elim ? (R.place === 1 ? 'Last car racing!' : 'Knocked out in ' + ord(R.place)) : R.place === 1 ? 'Winner!' : R.place <= 3 ? 'On the podium!' : 'Keep practising!'}</h2>
+    <div class="res-top"><div class="place">${ord(R.place)}</div><div><h2 style="margin:0">${R.mp ? (R.place === 1 ? 'You beat your friends!' : 'Finished ' + ord(R.place) + '!') : R.elim ? (R.place === 1 ? 'Last car racing!' : 'Knocked out in ' + ord(R.place)) : R.place === 1 ? 'Winner!' : R.place <= 3 ? 'On the podium!' : 'Keep practising!'}</h2>
     <div class="muted"><b>${esc(R.c.name)}</b> · Level ${n}${R.mods.map(m => ' · ' + modDef(m).icon + ' ' + modDef(m).name).join('')} · ${esc(R.car.name)} · ${fmtT(R.time)} · ${R.crashes} crash${R.crashes === 1 ? '' : 'es'}</div></div>
     <div class="spacer"></div>${classic ? `<div class="stars" aria-label="${stars} of 3 stars">${'<b>★</b>'.repeat(stars)}${'★'.repeat(3 - stars)}</div>` : ''}</div>
     <table style="margin-top:12px"><tbody>${parts.map(([a, b]) => `<tr><td>${esc(a)}</td><td class="n">${fmtN(b)}</td></tr>`).join('')}
@@ -1210,7 +1223,8 @@ function showResults() {
       ${unlockedNow ? ` Level ${n + 1} unlocked!` : R.place > 3 && unlockedLv(cid) <= n ? ' Finish in the top 3 to unlock the next level.' : ''}
       ${newCars.length ? ` You can now buy ${newCars.map(c => esc(c.name)).join(' and ')} in the Garage!` : ''}</div>${cupHtml}
     ${qualifies ? `<div class="bar" style="margin-top:12px" id="lb-entry"><b>Leaderboard score!</b> <label for="nm" class="muted">Your name</label><input type="text" id="nm" maxlength="12" value="${esc(save.name)}" autocomplete="off"><button class="go" data-act="savebest">Save</button></div>` : ''}
-    ${R.cup ? `<div class="bar end"><button data-go="title">Menu</button><button data-go="garage">Garage</button>${save.cupRun ? `<button class="go" data-act="cupnext">Next race</button>` : `<button class="go" data-go="cups">Cups</button>`}</div></div>`
+    ${R.mp ? `<div id="mpres" class="info" style="background:#eef6ff"></div><div class="bar end"><button data-lob="leave">Leave lobby</button><button class="go" data-go="lobby">Back to lobby</button></div></div>`
+    : R.cup ? `<div class="bar end"><button data-go="title">Menu</button><button data-go="garage">Garage</button>${save.cupRun ? `<button class="go" data-act="cupnext">Next race</button>` : `<button class="go" data-go="cups">Cups</button>`}</div></div>`
     : `<div class="bar end"><button data-go="title">Menu</button><button data-go="garage">Garage</button><button data-act="retry">Race again</button>
     ${classic && n < MAXLV && unlockedLv(cid) > n ? `<button class="go" data-act="next">Next level</button>` : ''}</div></div>`}`);
 }
@@ -1256,7 +1270,8 @@ function statBars(c) {
   return [['Top speed', sp], ['Steering', hd], ['Acceleration', ac]].map(([n, v]) => `<div class="stat"><span>${n}</span><i style="--w:${Math.round(clamp(v, .08, 1) * 100)}%"></i></div>`).join('');
 }
 function show(screen) {
-  view.screen = screen; mode = 'menu'; race = null; $('#hud').hidden = true; $('#touch').hidden = true; hideMsg(); Snd.engineOff();
+  if (race && race.mp && mode === 'race') mpQuit();
+  view.lastScreen = mode === 'menu' ? view.screen : null; view.screen = screen; mode = 'menu'; race = null; $('#hud').hidden = true; $('#touch').hidden = true; hideMsg(); Snd.engineOff();
   if (screen === 'title') {
     setMenuScene(save.circuit, save.car, 'orbit');
     ui(`<div class="title"><h1>Turbo<br><span>Lanes</span></h1><div class="flag"></div>${walletHtml()}<br>
@@ -1374,6 +1389,8 @@ function show(screen) {
       <div id="flist"><p class="muted">Loading…</p></div>
       <div class="bar end"><button data-act="signout">Sign out</button><button data-act="delacct" style="color:#b5160e">Delete account</button><div class="spacer"></div><button data-go="board">Leaderboard</button><button data-go="title">Back</button></div></div>`);
     loadFriends();
+  } else if (screen === 'lobby') {
+    showLobby();
   } else if (screen === 'help') {
     ui(`<div class="panel help" style="max-width:720px"><h2>How to play</h2>
       <ul><li>Your car drives itself. Switch lanes with <kbd>←</kbd> <kbd>→</kbd> or <kbd>A</kbd> <kbd>D</kbd>. On a phone or tablet, tap the arrow buttons or the left/right side of the screen.</li>
@@ -1382,6 +1399,7 @@ function show(screen) {
       <h3>Time Trial</h3><ul><li>No rivals: race the clock over ${TT_LAPS} laps. The obstacles are the same every lap and every time you play that level.</li><li>Your best lap is saved as a see-through <b>ghost</b> car. Race it to see if you are ahead (−) or behind (+).</li><li>Beat the medal times for 🥉 bronze, 🥈 silver and 🥇 gold.</li></ul>
       <h3>Championship</h3><ul><li>Each cup is four races on different circuits. Every race gives points: 10, 7, 5 or 3.</li><li>Finish the cup in the top 3 overall for a trophy and bonus points. Any trophy opens the next cup.</li><li>The ★ cup rival is a bit quicker than the others. Beat them!</li></ul>
       <h3>Elimination</h3><ul><li>Every time the leading car finishes a lap, the car in last place is knocked out.</li><li>Keep out of last place! A red warning shows when you are last. Be the last car racing to win.</li><li>Stars and level unlocks come from Race mode.</li></ul>
+      <h3>Race friends</h3><ul><li>Sign in, open <b>Race friends</b> and start a lobby. Invite up to 3 friends. Only people on your friends list can be invited.</li><li>The host picks the track. With <b>Equal cars</b> on, everyone drives the same speed and car specials are off, so the best driver wins.</li><li>Friends' cars are see-through: you can't crash into each other, so nobody can block you. Everyone gets the same obstacles.</li><li>A friend race can't be paused, because your friends are still racing.</li></ul>
       <h3>Track modifiers</h3><ul>${MODS.map(m => `<li><b>${m.icon} ${esc(m.name)}</b>: ${esc(m.blurb)} Unlocks at ${m.stars} ★ on a circuit.</li>`).join('')}<li>Each modifier adds 10% to your points. Night and Rain give you a little extra time to react.</li></ul>
       <h3>Power-ups</h3><ul><li><b style="color:#ff7a00">Turbo</b>: a burst of speed. You smash through anything for 3 seconds.</li><li><b style="color:#0aa6dd">Shield</b>: blocks your next crash.</li><li><b style="color:#ff2d55">Magnet</b>: pulls in coins from every lane for 8 seconds.</li></ul>
       <h3>Car specials</h3><ul>${CARS.map(c => `<li><b>${esc(c.name)} · ${esc(c.perk)}</b>: ${esc(c.perkTxt)}</li>`).join('')}</ul>
@@ -1390,11 +1408,194 @@ function show(screen) {
       <div class="bar end"><button data-go="title">Back</button></div></div>`);
   }
 }
+// ---------------------------------------------------------------- friend lobbies and live races
+// A host invites friends into a lobby, picks a track and starts. Every device builds the same track from
+// the lobby's seed. Cars send their position a few times a second over the lobby's private channel;
+// friends' cars are see-through and never collide, so nobody can block or bump anyone.
+const MP_SEND = .25;                        // seconds between position messages (4 a second keeps us inside the free plan)
+const PEER_DOTS = ['#ff4fa3', '#22d3ee', '#facc15'];
+const lob = { id: null, st: null, ch: null, here: new Set(), lastRace: 0, list: null, friends: null, err: '', busy: false };
+const lobMe = () => Online.user && Online.user.id;
+const lobHost = () => lob.st && lob.st.host === lobMe();
+const lobJoined = () => lob.st ? lob.st.members.filter(m => m.state === 'joined') : [];
+
+async function lobbyOpen(id) {
+  if (lob.id === id && lob.ch) return lobbyRefresh();
+  lobbyClose();
+  lob.id = id; lob.st = null; lob.here = new Set(); lob.friends = null; lob.err = '';
+  try {
+    lob.ch = await Online.lobbyChannel(id, {
+      msg: lobbyMsg,
+      presence: ids => { lob.here = new Set(ids); if (race && race.mp) for (const x of race.peers) { if (lob.here.has(x.id)) x.seen = true; else if (x.seen && !x.fin) x.left = true; } lobbyRedraw(); },
+      status: s => { if (s === 'CHANNEL_ERROR' || s === 'TIMED_OUT') { lob.err = 'Lost the connection to the lobby. Trying again…'; lobbyRedraw(); } else if (s === 'SUBSCRIBED') { lob.err = ''; lobbyRedraw(); } },
+    });
+  } catch (e) { lob.err = e.message; }
+  await lobbyRefresh();
+}
+function lobbyClose() { if (lob.ch) lob.ch.close(); lob.ch = null; lob.id = null; lob.st = null; lob.here = new Set(); }
+async function lobbyLeave() {
+  const id = lob.id; lobbyClose();
+  if (id) { try { await Online.leaveLobby(id); } catch (e) { console.warn(e); } }
+}
+async function lobbyRefresh() {
+  const id = lob.id; if (!id) return;
+  let st; try { st = await Online.lobbyState(id); } catch (e) { lob.err = e.message; lobbyRedraw(); return; }
+  if (lob.id !== id) return;
+  if (!st || !st.members.some(m => m.id === lobMe() && m.state === 'joined')) { lobbyClose(); lob.err = 'That lobby has closed.'; lobbyRedraw(); return; }
+  lob.st = st;
+  // missed the start message? join a race that began in the last 20 seconds
+  if (st.status === 'racing' && st.race_no > lob.lastRace && mode === 'menu' && view.screen === 'lobby' && Date.now() - Date.parse(st.started_at) < 20000)
+    mpStart({ seed: st.seed, race_no: st.race_no, circuit: st.circuit, level: st.level, mods: st.mods, equal: st.equal });
+  lobbyRedraw();
+}
+function lobbyRedraw() {
+  if (mode === 'menu' && view.screen === 'lobby') show('lobby');
+  else if (race && race.mp && race.state === 'results') mpStandings();
+}
+function lobbyMsg(ev, pl) {
+  if (ev === 'sync') lobbyRefresh();
+  else if (ev === 'go') { if (lob.st && pl.race_no > lob.lastRace && (mode === 'menu' || (race && race.mp && race.state === 'results'))) mpStart(pl); }
+  else if (ev === 'pos' || ev === 'fin' || ev === 'quit') {
+    const R = race; if (!R || !R.mp || pl.r !== R.mp.race_no) return;
+    const x = R.peers.find(q => q.id === pl.u); if (!x) return;
+    if (ev === 'quit') { x.left = true; mpStandings(); return; }
+    if (ev === 'fin') { x.fin = clamp(+pl.t || 0, 1, 3600); mpStandings(); return; }
+    if (!x.m && pl.c) { // first message: build their car in their own colours, see-through like a ghost
+      x.car = String(pl.c); x.m = makeCar(carStats(carDef(x.car).id, PAINTS.some(q => q.id === pl.p) ? pl.p : null), true);
+      for (const mt of x.m.userData.mats) { mt.transparent = true; mt.opacity = .5; mt.depthWrite = false; }
+      x.m.children.forEach(ch => { if (ch !== x.m.userData.tilt) ch.visible = false; });
+      x.m.userData.tilt.add(nameTag(x.name)); dyn.add(x.m);
+    }
+    x.base = +pl.d || 0; x.v = clamp(+pl.v || 0, 0, 120); x.td = clamp(+pl.x || 0, -HALF, HALF); x.at = performance.now();
+    if (!x.dist) x.dist = x.base;
+  }
+}
+function mpStart(go) {
+  const me = lobMe(), peers = lobJoined().filter(m => m.id !== me).map((m, i) => ({ id: m.id, name: m.username, dot: PEER_DOTS[i % 3] }));
+  lob.lastRace = go.race_no;
+  const cid = CIRCUITS.some(c => c.id === go.circuit) ? go.circuit : 'meadow', n = clamp(+go.level || 1, 1, MAXLV);
+  startRace(cid, n, { mods: go.mods || [], mp: { lobby: lob.id, seed: go.seed, race_no: go.race_no, equal: !!go.equal, peers } });
+  race.peers.forEach((x, i) => { x.dot = peers[i].dot; x.seen = lob.here.has(x.id); });
+}
+// every frame of a friend race: move friends' cars smoothly towards where they said they were, and send ours
+function mpUpdate(R, dt, racing) {
+  const now = performance.now();
+  for (const x of R.peers) {
+    if (!x.at) continue;
+    const want = x.base + x.v * Math.min(1, (now - x.at) / 1000);
+    x.dist = Math.abs(want - x.dist) > 40 ? want : lerp(x.dist, want, 1 - Math.exp(-8 * dt));
+    if (x.td !== undefined) x.d = approach(x.d, x.td, LANE_W / .2 * dt);
+  }
+  if (racing) R.place = 1 + R.peers.filter(x => !x.left && (x.fin || x.dist > R.p.dist)).length;
+  R.netT += dt;
+  if (lob.ch && racing && R.netT >= MP_SEND) {
+    R.netT = 0; const p = R.p;
+    lob.ch.send('pos', { u: lobMe(), r: R.mp.race_no, d: Math.round(p.dist * 10) / 10, x: Math.round(laneOff(p.lane) * 10) / 10, v: Math.round(p.speed * 10) / 10, c: R.car.id, p: (save.look.paint || {})[R.car.id] || '' });
+  }
+}
+function mpFinished(R) {
+  if (lob.ch) lob.ch.send('fin', { u: lobMe(), r: R.mp.race_no, t: R.finT });
+  Online.finishLobbyRace(R.mp.lobby, R.mp.race_no, R.finT * 1000).catch(e => console.warn('finish not saved', e));
+}
+function mpStandings() {
+  const R = race, box = $('#mpres'); if (!R || !R.mp || !box) return;
+  const rows = [{ name: (Online.user && Online.user.username) + ' (you)', fin: R.finT || 0, me: true, dist: R.p.dist }, ...R.peers.map(x => ({ name: x.name, fin: x.fin, left: x.left, dist: x.dist }))];
+  rows.sort((a, b) => (a.fin && b.fin) ? a.fin - b.fin : a.fin ? -1 : b.fin ? 1 : (a.left - b.left) || b.dist - a.dist);
+  box.innerHTML = `<b>Friend race</b>${R.mp.equal ? ' <span class="muted">· equal cars</span>' : ''}<table style="margin-top:6px"><tbody>${rows.map((r, i) => `<tr${r.me ? ' style="background:#fff4f2"' : ''}><td>${r.fin ? ord(i + 1) : '–'}</td><td>${esc(r.name)}</td><td class="n">${r.fin ? fmtT(r.fin) : r.left ? 'left the race' : 'still racing…'}</td></tr>`).join('')}</tbody></table>`;
+}
+// leaving a race early tells the others, so they don't wait for you
+function mpQuit() { const R = race; if (R && R.mp && !R.finT && lob.ch) lob.ch.send('quit', { u: lobMe(), r: R.mp.race_no }); }
+
+async function lobbyLoadList() {
+  try { lob.list = await Online.myLobbies(); } catch (e) { lob.list = []; lob.err = e.message; }
+  if (mode === 'menu' && view.screen === 'lobby' && !lob.id) show('lobby');
+}
+async function lobbyLoadFriends() {
+  try { lob.friends = (await Online.friends()).friends; } catch (e) { lob.friends = []; }
+  if (mode === 'menu' && view.screen === 'lobby') show('lobby');
+}
+function showLobby() {
+  if (!Online.user) { show('account'); return; }
+  const sceneKey = (lob.st ? lob.st.circuit + (lob.st.mods || []).join() : save.circuit) + save.car;
+  if (view.lastScreen !== 'lobby' || lob.scene !== sceneKey) { lob.scene = sceneKey; setMenuScene(lob.st ? lob.st.circuit : save.circuit, save.car, 'orbit', lob.st ? lob.st.mods : []); }
+  const err = lob.err ? `<p class="err" role="status">${esc(lob.err)}</p>` : '';
+  if (!lob.id) {
+    if (lob.list === null) { lob.list = []; lobbyLoadList(); }
+    const inv = lob.list.filter(l => l.state === 'invited'), mine = lob.list.filter(l => l.state === 'joined');
+    ui(`<div class="panel" style="max-width:640px"><div class="bar"><h2 style="margin:0">Race friends</h2><div class="spacer"></div><span class="wallet">👤 ${esc(Online.user.username)}</span></div>
+      <p class="muted" style="margin:0;font-weight:700">Start a lobby, invite up to 3 friends and race them live on the same track. Friends' cars are see-through, so nobody can block you.</p>${err}
+      ${mine.map(l => `<div class="info bar"><span>You are in <b>${esc(l.host_name)}</b>'s lobby (${l.players} player${l.players === 1 ? '' : 's'})</span><span class="spacer"></span><button class="go" data-lobopen="${l.lobby_id}">Open</button></div>`).join('')}
+      <h3>Invites</h3>${inv.length ? `<ul class="flist">${inv.map(l => `<li><b>${esc(l.host_name)}</b> invited you<span class="spacer"></span><button class="go" data-lobjoin="${l.lobby_id}">Join</button><button data-lobno="${l.lobby_id}">No thanks</button></li>`).join('')}</ul>` : '<p class="muted">No invites right now.</p>'}
+      <div class="bar end"><button data-go="title">Back</button><button data-go="friends">Friends</button><button class="go" data-lob="new">Start a lobby</button></div></div>`);
+    return;
+  }
+  const st = lob.st;
+  if (!st) { ui(`<div class="panel" style="max-width:480px"><h2>Friends lobby</h2>${err}<p class="muted">Loading…</p><div class="bar end"><button data-lob="leave">Leave lobby</button></div></div>`); return; }
+  const host = lobHost(), me = lobMe(), joined = lobJoined(), here = joined.filter(m => m.id === me || lob.here.has(m.id));
+  const c = circDef(st.circuit), mods = st.mods || [], hostName = (st.members.find(m => m.id === st.host) || {}).username || '?';
+  if (host && lob.friends === null) { lob.friends = []; lobbyLoadFriends(); }
+  const inLobby = new Set(st.members.map(m => m.id)), canInvite = host && joined.length < 4;
+  const trackHtml = host ? `
+      <div class="bar" style="margin-top:8px">${CIRCUITS.map(k => `<button class="${k.id === c.id ? 'go' : ''}" data-lobcirc="${k.id}">${esc(k.name)}</button>`).join('')}</div>
+      <div class="levels">${Array.from({ length: MAXLV }, (_, i) => i + 1).map(n => `<button class="lv ${n === st.level ? 'on' : ''}" data-loblv="${n}" ${n > unlockedLv(c.id) ? 'disabled aria-label="Locked"' : ''}><b>${n > unlockedLv(c.id) ? '🔒' : n}</b></button>`).join('')}</div>
+      <div class="bar" style="margin-top:8px">${MODS.filter(m => !(m.id === 'night' && c.th.night) && modOpen(c.id, m.id)).map(m => `<button class="${mods.includes(m.id) ? 'go' : ''}" data-lobmod="${m.id}" aria-pressed="${mods.includes(m.id)}">${m.icon} ${esc(m.name)}</button>`).join('')}
+        <button class="${st.equal ? 'go' : ''}" data-lob="equal" aria-pressed="${st.equal}">⚖️ Equal cars: ${st.equal ? 'on' : 'off'}</button></div>`
+    : '';
+  ui(`<div class="panel" style="max-width:760px"><div class="bar"><h2 style="margin:0">${host ? 'Your lobby' : esc(hostName) + "'s lobby"}</h2><div class="spacer"></div><span class="wallet">👤 ${esc(Online.user.username)}</span></div>${err}
+    <div class="info"><b>${esc(c.name)}</b> · Level ${st.level} · ${LV(st.level).laps} laps${mods.map(m => ' · ' + modDef(m).icon + ' ' + modDef(m).name).join('')}<br>
+      <span class="muted">${st.equal ? 'Equal cars: everyone drives the same speed and car specials are off, so the best driver wins.' : 'Everyone drives their own car with its own speed and special.'}</span>${trackHtml}</div>
+    <h3>Players (${joined.length}/4)</h3><ul class="flist">${st.members.map(m => `<li><b>${esc(m.username)}</b>${m.id === st.host ? ' 👑' : ''}${m.id === me ? ' <span class="muted">(you)</span>' : ''}<span class="spacer"></span>
+      ${m.state === 'invited' ? '<span class="muted">invited…</span>' : m.id === me || lob.here.has(m.id) ? '<span style="color:#11803a;font-weight:900">● here</span>' : '<span class="muted">● away</span>'}</li>`).join('')}</ul>
+    ${host ? `<h3>Invite friends</h3>${lob.friends && lob.friends.length ? `<div class="bar">${lob.friends.filter(f => !inLobby.has(f.id)).map(f => `<button data-lobinv="${f.id}" ${canInvite ? '' : 'disabled'}>+ ${esc(f.username)}</button>`).join('') || '<span class="muted">All your friends are invited.</span>'}</div>` : '<p class="muted">Add friends on the Friends screen first.</p>'}` : ''}
+    <div class="bar end"><button data-lob="leave">Leave lobby</button><button data-go="title">Menu</button><div class="spacer"></div>
+      ${host ? `<button class="go" data-lob="start" ${here.length >= 2 && !lob.busy ? '' : 'disabled'}>${here.length >= 2 ? 'Start race' : 'Waiting for friends…'}</button>` : '<b class="muted">Waiting for the host to start…</b>'}</div></div>`);
+}
+async function lobbyAction(b) {
+  const st = lob.st, err = m => { lob.err = m; lobbyRedraw(); };
+  lob.err = '';
+  try {
+    if (b.dataset.lob === 'new') { b.disabled = true; const id = await Online.createLobby(); lob.list = null; await lobbyOpen(id); }
+    else if (b.dataset.lobjoin) { b.disabled = true; await Online.joinLobby(b.dataset.lobjoin); lob.list = null; await lobbyOpen(b.dataset.lobjoin); if (lob.ch) lob.ch.send('sync', {}); }
+    else if (b.dataset.lobopen) { await lobbyOpen(b.dataset.lobopen); }
+    else if (b.dataset.lobno) { b.disabled = true; await Online.leaveLobby(b.dataset.lobno); lob.list = null; show('lobby'); }
+    else if (b.dataset.lob === 'leave') { mpQuit(); if (lob.ch) lob.ch.send('sync', {}); await lobbyLeave(); lob.list = null; show('lobby'); }
+    else if (b.dataset.lobinv) { b.disabled = true; await Online.inviteToLobby(lob.id, b.dataset.lobinv); await lobbyRefresh(); }
+    else if (st && (b.dataset.lobcirc || b.dataset.loblv || b.dataset.lobmod || b.dataset.lob === 'equal')) {
+      let cid = st.circuit, lv = st.level, mods = st.mods || [], eq = st.equal;
+      if (b.dataset.lobcirc) { cid = b.dataset.lobcirc; lv = Math.min(lv, unlockedLv(cid)); }
+      if (b.dataset.loblv) lv = +b.dataset.loblv;
+      if (b.dataset.lobmod) { const m = b.dataset.lobmod; mods = mods.includes(m) ? mods.filter(x => x !== m) : [...mods, m]; }
+      if (b.dataset.lob === 'equal') eq = !eq;
+      mods = normMods(mods, cid).filter(m => modOpen(cid, m));
+      await Online.setLobbyTrack(lob.id, cid, lv, mods, eq); if (lob.ch) lob.ch.send('sync', {}); await lobbyRefresh();
+    }
+    else if (b.dataset.lob === 'start' && st) {
+      lob.busy = true; b.disabled = true;
+      const r = await Online.startLobbyRace(lob.id), go = { seed: r.seed, race_no: r.race_no, circuit: st.circuit, level: st.level, mods: st.mods, equal: st.equal };
+      lob.busy = false; if (lob.ch) lob.ch.send('go', go); mpStart(go);
+    }
+  } catch (x) { lob.busy = false; err(x.message); }
+}
+// keep the lobby screen fresh even if a realtime message was missed
+setInterval(() => {
+  if (!Online.user || mode !== 'menu') return;
+  if (view.screen === 'lobby') { if (lob.id) lobbyRefresh(); else lobbyLoadList(); }
+}, 5000);
+// the title screen shows an invite when a friend asks you to race
+async function loadRaceInvites() {
+  const box = $('#raceinv'); if (!box || !Online.user) return;
+  try {
+    const l = await Online.myLobbies(); if (!$('#raceinv')) return;
+    const inv = l.filter(x => x.state === 'invited'), mine = l.find(x => x.state === 'joined');
+    box.innerHTML = inv.length ? `<button class="go" data-go="lobby">🏁 ${esc(inv[0].host_name)} invited you to race!</button>` : mine ? `<button data-go="lobby">🏁 Back to ${esc(mine.host_name)}'s lobby</button>` : '';
+  } catch (e) { /* offline */ }
+}
+
 // ---------------------------------------------------------------- online (accounts, friends)
 const CIRC_NAMES = Object.fromEntries(CIRCUITS.map(c => [c.id, c.name]));
 function accountRow() {
   if (!Online.enabled) return '';
-  if (Online.user) return `<div class="bar"><span class="wallet" style="color:#fff">👤 ${esc(Online.user.username)}</span><button data-go="friends">Friends</button></div>`;
+  if (Online.user) { setTimeout(loadRaceInvites, 0); return `<div class="bar"><span class="wallet" style="color:#fff">👤 ${esc(Online.user.username)}</span><button data-go="friends">Friends</button><button data-go="lobby">Race friends</button></div><div class="bar" id="raceinv"></div>`; }
   return `<div class="bar"><button data-act="signin">Sign in</button><button data-act="signup">Make an account</button></div>`;
 }
 async function loadFriendBoard() {
@@ -1478,6 +1679,8 @@ $('#ui').addEventListener('submit', async e => {
 
 function pauseGame() {
   if (!race || mode !== 'race' || race.state === 'results') return;
+  if (race.mp) { if (!document.hidden) ui(`<div class="panel" style="max-width:380px;text-align:center"><h2>Friend race</h2><p class="muted" style="font-weight:700">Your friends are still racing, so the game can't pause.</p><div class="bar" style="justify-content:center;flex-direction:column;align-items:stretch">
+    <button class="go" data-act="mpkeep">Keep racing</button><button data-go="lobby">Quit to the lobby</button></div></div>`); return; }
   mode = 'paused'; Snd.engineOff();
   ui(`<div class="panel" style="max-width:380px;text-align:center"><h2>Paused</h2><div class="bar" style="justify-content:center;flex-direction:column;align-items:stretch">
     <button class="go" data-act="resume">Resume</button><button data-act="retry">Restart race</button><button data-act="sound">Sound: ${save.sound ? 'on' : 'off'}</button><button data-act="music">Music: ${save.music ? 'on' : 'off'}</button><button data-go="title">Quit to menu</button></div></div>`);
@@ -1508,6 +1711,7 @@ if (isTouch) document.body.classList.add('touch');
 $('#ui').addEventListener('click', async e => {
   Snd.init();
   const b = e.target.closest('button'); if (!b) return;
+  if (b.dataset.lob || b.dataset.lobjoin || b.dataset.lobopen || b.dataset.lobno || b.dataset.lobinv || b.dataset.lobcirc || b.dataset.loblv || b.dataset.lobmod) { lobbyAction(b); return; }
   if (b.dataset.accept) { b.disabled = true; Online.accept(b.dataset.accept).then(loadFriends, x => { $('#ferr').textContent = x.message; b.disabled = false; }); return; }
   if (b.dataset.remove) { if (b.dataset.confirm && !armed(b, 'Tap again to remove')) return; b.disabled = true; Online.remove(b.dataset.remove).then(loadFriends, x => { $('#ferr').textContent = x.message; b.disabled = false; }); return; }
   if (b.dataset.go) { if (b.dataset.go === 'garage') { view.garageSel = save.car; view.gtab = 'cars'; } if (b.dataset.go === 'circuit') view.circuit = save.circuit; show(b.dataset.go); return; }
@@ -1546,6 +1750,7 @@ $('#ui').addEventListener('click', async e => {
   else if (a === 'retry') { const R = race; if (R) startRace(R.c.id, R.lv.n, { ...R.cfg, ...(R.tt ? ghostOpts(R.key) : {}) }); }
   else if (a === 'next') { const R = race; view.level = R.lv.n + 1; startRace(R.c.id, R.lv.n + 1, R.cfg); }
   else if (a === 'resume') resume();
+  else if (a === 'mpkeep') ui('');
   else if (a === 'cupnext') { if (save.cupRun) startCupRace(save.cupRun.id); }
   else if (a === 'signin' || a === 'signup') { view.authMode = a === 'signup' ? 'up' : 'in'; show('account'); }
   else if (a === 'authswap') { view.authMode = view.authMode === 'up' ? 'in' : 'up'; show('account'); }
@@ -1628,7 +1833,7 @@ function step(dt, t, draw = true) {
 show('title');
 $('#loading').remove();
 if (Online.enabled) {
-  Online.onChange(u => { if (!u && saveKey !== SAVE_KEY) { useSave(SAVE_KEY, readLocal(SAVE_KEY)); if (mode === 'menu') show('title'); } });
+  Online.onChange(u => { if (!u) { lobbyClose(); lob.list = null; } if (!u && saveKey !== SAVE_KEY) { useSave(SAVE_KEY, readLocal(SAVE_KEY)); if (mode === 'menu') show('title'); } });
   Online.init().then(async u => { if (u) { await syncAccount(); } if (mode === 'menu' && view.screen === 'title') show('title'); });
 }
 requestAnimationFrame(frame);

@@ -142,6 +142,38 @@
       return must(await sb.rpc('friends_fastest_laps')) || [];
     },
 
+    // ---- friend lobbies (live races). All rules are checked by the server functions.
+    async myLobbies() { return state.user ? must(await sb.rpc('my_lobbies')) || [] : []; },
+    async createLobby() { return must(await sb.rpc('create_lobby')); },
+    async inviteToLobby(lobby, friend) { must(await sb.rpc('invite_to_lobby', { p_lobby: lobby, p_friend: friend })); },
+    async joinLobby(lobby) { must(await sb.rpc('join_lobby', { p_lobby: lobby })); },
+    async leaveLobby(lobby) { must(await sb.rpc('leave_lobby', { p_lobby: lobby })); },
+    async lobbyState(lobby) { return must(await sb.rpc('lobby_state', { p_lobby: lobby })); },
+    async setLobbyTrack(lobby, circuit, level, mods, equal) {
+      must(await sb.rpc('set_lobby_track', { p_lobby: lobby, p_circuit: circuit, p_level: level, p_mods: mods, p_equal: equal }));
+    },
+    async startLobbyRace(lobby) { const r = must(await sb.rpc('start_lobby_race', { p_lobby: lobby })); return Array.isArray(r) ? r[0] : r; },
+    async finishLobbyRace(lobby, raceNo, ms) { must(await sb.rpc('finish_lobby_race', { p_lobby: lobby, p_race: raceNo, p_ms: Math.round(ms) })); },
+    async endLobbyRace(lobby) { must(await sb.rpc('end_lobby_race', { p_lobby: lobby })); },
+
+    // Open the lobby's private realtime channel. Only joined members get in (realtime policies in the
+    // database). on.msg(event, payload) gets broadcasts from the others; on.presence(ids) gets who is here.
+    async lobbyChannel(lobby, on) {
+      if (!state.user) throw new Error('Please sign in first');
+      try { await sb.realtime.setAuth(); } catch (e) { /* the client sets the token itself on newer versions */ }
+      const ch = sb.channel('lobby:' + lobby, { config: { private: true, broadcast: { self: false }, presence: { key: state.user.id } } });
+      ch.on('broadcast', { event: '*' }, m => { try { on.msg(m.event, m.payload || {}); } catch (e) { console.error(e); } })
+        .on('presence', { event: 'sync' }, () => { try { on.presence(Object.keys(ch.presenceState())); } catch (e) { console.error(e); } })
+        .subscribe(async status => {
+          if (status === 'SUBSCRIBED') { try { await ch.track({ at: Date.now() }); } catch (e) { /* ignore */ } }
+          if (on.status) on.status(status);
+        });
+      return {
+        send(event, payload) { ch.send({ type: 'broadcast', event, payload }).catch(() => {}); },
+        close() { try { sb.removeChannel(ch); } catch (e) { /* ignore */ } },
+      };
+    },
+
     // ---- friends
     async friends() {
       const me = state.user && state.user.id; if (!me) return { friends: [], incoming: [], outgoing: [] };
