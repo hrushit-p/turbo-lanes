@@ -60,7 +60,35 @@ const MODES = [
 const modeDef = id => MODES.find(m => m.id === id) || MODES[0];
 const TT_LAPS = 3, GHOST_STEP = 2;            // ghosts record the car every 2 m of track
 const TT_GEN_SPEED = 1.25, TT_GEN_LANE = 0.25; // time-trial layouts are made for the fastest car with the slowest steering, so they are fair for every car
-const trackKey = (cid, n) => cid + '.l' + n;
+// ---------------------------------------------------------------- track modifiers
+// Night and Rain make it harder to see, so the obstacle generator gives extra reaction time for each.
+const MODS = [
+  { id: 'night', name: 'Night', icon: '🌙', stars: 6, react: .15, blurb: 'Race after dark. Obstacles glow.' },
+  { id: 'mirror', name: 'Mirror', icon: '🪞', stars: 6, react: 0, blurb: 'The track is flipped left to right.' },
+  { id: 'rain', name: 'Rain', icon: '🌧', stars: 12, react: .15, blurb: 'Pouring rain and misty air.' },
+  { id: 'reverse', name: 'Reverse', icon: '🔄', stars: 12, react: 0, blurb: 'Drive the circuit the other way round.' },
+];
+const MOD_IDS = MODS.map(m => m.id);
+const modDef = id => MODS.find(m => m.id === id);
+const normMods = (mods, cid) => MOD_IDS.filter(id => (mods || []).includes(id) && !(id === 'night' && circDef(cid).th.night));
+const modReact = mods => mods.reduce((a, id) => a + modDef(id).react, 0);
+const circStars = cid => { let n = 0; for (let l = 1; l <= MAXLV; l++) n += save.stars[cid + ':' + l] || 0; return n; };
+const modOpen = (cid, id) => circStars(cid) >= modDef(id).stars;
+// a circuit with modifiers applied: same layout maths, flipped/reversed geometry and a new sky
+const variants = {};
+function circVariant(cid, mods) {
+  const c = circDef(cid), ms = normMods(mods, cid), vk = [cid, ...ms].join('.');
+  if (!ms.length) return c;
+  if (variants[vk]) return variants[vk];
+  const th = { ...c.th };
+  if (ms.includes('night')) Object.assign(th, { sky: 0x070b22, hor: 0x283060, fog: 0x121733, hemi: [0x9aa8ff, 0x1a1f33, .62], sun: .28, sunC: 0x9fb4ff, night: true, mtn: 0x1f2648, cap: 0x5a6390 });
+  if (ms.includes('rain')) {
+    const mix = (a, b, t) => new T.Color(a).lerp(new T.Color(b), t).getHex();
+    Object.assign(th, { sky: mix(th.sky, 0x5d6670, .7), hor: mix(th.hor, 0x9aa4ae, .6), fog: mix(th.fog, th.night ? 0x1c2230 : 0x9aa6b2, .7), hemi: [th.hemi[0], th.hemi[1], th.hemi[2] * .85], sun: th.sun * .5, rain: true, snow: false, fogN: 40, fogF: 340, road: mix(th.road, 0x22262c, .35) });
+  }
+  return (variants[vk] = { ...c, th, vkey: vk, mods: ms, rev: ms.includes('reverse'), mir: ms.includes('mirror') });
+}
+const trackKey = (cid, n, mods = []) => [cid, 'l' + n, ...normMods(mods, cid)].join('.');
 const trackLabel = key => { const [cid, l, ...mods] = String(key).split('.'), c = CIRCUITS.find(x => x.id === cid); return (c ? c.name : cid) + ' · Level ' + String(l).slice(1) + mods.map(m => ' · ' + m[0].toUpperCase() + m.slice(1)).join(''); };
 // medal times for one lap, from Pebble's flat-out lap time at the level's speed: [bronze, silver, gold] in seconds
 const ttTargets = (L, lv) => { const ref = L / lv.speed; return [ref * 1.18, ref * 1.06, ref * 0.98]; };
@@ -309,10 +337,10 @@ const ringGeo = new T.RingGeometry(1.1, 1.5, 20); ringGeo.rotateX(-Math.PI / 2);
 function buildTrack(c) {
   const M = 4096, raw = [];
   for (let i = 0; i <= M; i++) {
-    const th = i / M * Math.PI * 2; let r = c.R, h = 0;
+    const th = (c.rev ? -1 : 1) * i / M * Math.PI * 2; let r = c.R, h = 0;
     for (const [k, a, p] of c.shape) r += c.R * a * Math.sin(k * th + p);
     for (const [m, A, p] of c.hills) h += A * Math.sin(m * th + p);
-    raw.push(new T.Vector3(Math.cos(th) * r, h, -Math.sin(th) * r));
+    raw.push(new T.Vector3((c.mir ? -1 : 1) * Math.cos(th) * r, h, -Math.sin(th) * r));
   }
   const cum = [0]; for (let i = 1; i <= M; i++) cum.push(cum[i - 1] + raw[i].distanceTo(raw[i - 1]));
   const L = cum[M], N = Math.round(L / 1.5), ds = L / N, P = [];
@@ -350,7 +378,7 @@ const camera = new T.PerspectiveCamera(64, 1, .3, 1600);
 const hemi = new T.HemisphereLight(0xffffff, 0x444444, 1), sun = new T.DirectionalLight(0xffffff, .8);
 sun.position.set(220, 320, 140); scene.add(hemi, sun);
 const dyn = new T.Group(); scene.add(dyn);
-let snowFx = null, world = null, track = null, curC = null, sky = null, miniImg = null, miniXf = null;
+let snowFx = null, rainFx = null, world = null, track = null, curC = null, sky = null, miniImg = null, miniXf = null;
 function resize() { const w = innerWidth, h = innerHeight; renderer.setSize(w, h); camera.aspect = w / h; camera.fov = w / h < .8 ? 78 : 64; camera.updateProjectionMatrix(); }
 addEventListener('resize', resize); resize();
 
@@ -375,7 +403,7 @@ function buildWorld(c) {
   if (world) { scene.remove(world); disposeDeep(world); } snowFx = null;
   curC = c; world = new T.Group(); scene.add(world);
   track = buildTrack(c); const th = c.th; seed = 1234 + c.R;
-  scene.fog = new T.Fog(th.fog, 80, 560); renderer.setClearColor(th.fog);
+  scene.fog = new T.Fog(th.fog, th.fogN || 80, th.fogF || 560); renderer.setClearColor(th.fog);
   hemi.color.set(th.hemi[0]); hemi.groundColor.set(th.hemi[1]); hemi.intensity = th.hemi[2]; sun.intensity = th.sun; sun.color.set(th.sunC || 0xffffff);
 
   // sky dome
@@ -488,7 +516,7 @@ function buildWorld(c) {
       const cr = []; place(110, HALF + 7, 1e9, add(cr, .8, 2.2)); inst(cg, cm, cr);
       const sp = new Float32Array(2400 * 3); for (let i = 0; i < sp.length; i++) sp[i] = (srnd() - .5) * 160;
       const sgeo = new T.BufferGeometry(); sgeo.setAttribute('position', new T.BufferAttribute(sp, 3));
-      snowFx = new T.Points(sgeo, ownMat(new T.PointsMaterial({ color: 0xffffff, size: .35, transparent: true, opacity: .9 }))); snowFx.frustumCulled = false; world.add(snowFx);
+      if (th.snow !== false) { snowFx = new T.Points(sgeo, ownMat(new T.PointsMaterial({ color: 0xffffff, size: .35, transparent: true, opacity: .9 }))); snowFx.frustumCulled = false; world.add(snowFx); }
     }
     else {
       const house = merge([part(Bx(6, 4, 5), 0xfff3d6, 0, 2, 0), part(Co(5, 3, 4), 0xc0392b, 0, 5.5, 0, 0, Math.PI / 4, 0, 1, 1, .8), part(Bx(1.2, 2, .1), 0x6b4423, 0, 1, 2.52), part(Bx(1, 1, .1), 0x7fc8ff, 1.8, 2.4, 2.52), part(Bx(1, 1, .1), 0x7fc8ff, -1.8, 2.4, 2.52)]);
@@ -517,6 +545,15 @@ function buildWorld(c) {
     const pl = [];
     for (let i = 0; i < track.N; i += 16) for (const s of [-1, 1]) { const p = track.P[i], r = track.Rt[i], d = s * (HALF + 3); pl.push({ x: p.x + r.x * d, y: p.y - .1, z: p.z + r.z * d, s: 1, r: Math.atan2(r.x * s, r.z * s) }); }
     inst(pole, matVC, pl); inst(lamp, matGlow, pl);
+  }
+
+  // rain: streaks falling in a box that travels with the camera
+  rainFx = null;
+  if (th.rain) {
+    const n = 1500, rp = new Float32Array(n * 6);
+    for (let i = 0; i < n; i++) { const x = (srnd() - .5) * 120, y = srnd() * 60, z = (srnd() - .5) * 120; rp.set([x, y, z, x + .15, y - 1.6, z], i * 6); }
+    const rg = new T.BufferGeometry(); rg.setAttribute('position', new T.BufferAttribute(rp, 3));
+    rainFx = new T.LineSegments(rg, ownMat(new T.LineBasicMaterial({ color: th.night ? 0x8a9ac8 : 0xd6e2ee, transparent: true, opacity: .55 }))); rainFx.frustumCulled = false; world.add(rainFx);
   }
 
   // distant mountains / mesas
@@ -556,7 +593,7 @@ function buildTrackLite(c) {
 // Rows of obstacles are spaced so that, from ANY free lane of the previous row, a free lane of the
 // next row can be reached in time: reaction time + lane-change time per lane + the time it takes
 // to drive past the obstacles themselves. Every row leaves at least one lane open.
-function genRows(L, lv, speed, laneTime, rng = Math.random) {
+function genRows(L, lv, speed, laneTime, rng = Math.random, extra = 0) {
   const rows = [], end = lv.laps * L - 60, clearT = 7 / speed;
   let d = 170, prevFree = [0, 1, 2];
   const steps = (A, Bs) => Math.max(...A.map(a => Math.min(...Bs.map(b => Math.abs(a - b)))));
@@ -567,7 +604,7 @@ function genRows(L, lv, speed, laneTime, rng = Math.random) {
       if (two) { const open = (rng() * 3) | 0; blocked = [0, 1, 2].filter(l => l !== open); }
       else blocked = [(rng() * 3) | 0];
       free = [0, 1, 2].filter(l => !blocked.includes(l));
-      const need = REACTION + steps(prevFree, free) * laneTime * 1.35 + clearT;
+      const need = REACTION + extra + steps(prevFree, free) * laneTime * 1.35 + clearT;
       if (gapT >= need) break;
       if (tries > 6) { gapT = need; break; }
     }
@@ -578,11 +615,11 @@ function genRows(L, lv, speed, laneTime, rng = Math.random) {
   }
   return rows;
 }
-function checkFair(rows, speed, laneTime) {
+function checkFair(rows, speed, laneTime, extra = 0) {
   let prev = [0, 1, 2], last = 170 - 0, bad = 0;
   for (const r of rows) {
     if (!r.free.length) bad++;
-    const t = (r.dist - last) / speed, need = REACTION + Math.max(...prev.map(a => Math.min(...r.free.map(b => Math.abs(a - b))))) * laneTime * 1.35 + 7 / speed;
+    const t = (r.dist - last) / speed, need = REACTION + extra + Math.max(...prev.map(a => Math.min(...r.free.map(b => Math.abs(a - b))))) * laneTime * 1.35 + 7 / speed;
     if (t + 1e-6 < need) bad++;
     prev = r.free; last = r.dist;
   }
@@ -591,12 +628,12 @@ function checkFair(rows, speed, laneTime) {
 
 // Time-trial layout: one lap of rows, repeated every lap, so a ghost meets the same obstacles you do.
 // The gap from the last row of a lap to the first row of the next lap gets the same fairness check.
-function lapRows(L, lv, speed, laneTime, rng) {
-  const one = genRows(L + 60, { ...lv, laps: 1 }, speed, laneTime, rng);
+function lapRows(L, lv, speed, laneTime, rng, extra = 0) {
+  const one = genRows(L + 60, { ...lv, laps: 1 }, speed, laneTime, rng, extra);
   const clearT = 7 / speed, steps = (A, Bs) => Math.max(...A.map(a => Math.min(...Bs.map(b => Math.abs(a - b)))));
   while (one.length > 1) {
     const a = one[one.length - 1], b = one[0];
-    if ((b.dist + L - a.dist) / speed >= REACTION + steps(a.free, b.free) * laneTime * 1.35 + clearT) break;
+    if ((b.dist + L - a.dist) / speed >= REACTION + extra + steps(a.free, b.free) * laneTime * 1.35 + clearT) break;
     one.pop();
   }
   return one;
@@ -618,22 +655,23 @@ function burst(pos, colors, n = 14, power = 9) {
 function clearDyn() { while (dyn.children.length) dyn.remove(dyn.children[0]); }
 
 function startRace(cid, n, opts = {}) {
-  const c = circDef(cid), car = carDef(save.car), lv = LV(n), modeId = modeDef(opts.mode).id, tt = modeId === 'tt';
-  const cfg = { mode: modeId, circuit: cid, level: n }, key = trackKey(cid, n);
+  const mods = normMods(opts.mods, cid), c = circVariant(cid, mods), car = carDef(save.car), lv = LV(n), modeId = modeDef(opts.mode).id, tt = modeId === 'tt';
+  const cfg = { mode: modeId, circuit: cid, level: n, mods }, key = trackKey(cid, n, mods), extra = modReact(mods);
   save.circuit = cid; persist();
   buildWorld(c); clearDyn();
   const base = lv.speed, top = base * car.speed;
   const laps = tt ? TT_LAPS : lv.laps, rnd = tt ? mkRng('tt:' + key) : Math.random;
   let rowsRaw;
   if (tt) { // the same lap layout repeated, built for the hardest case so it is fair for every car
-    const one = lapRows(track.L, lv, base * TT_GEN_SPEED, TT_GEN_LANE, rnd);
+    const one = lapRows(track.L, lv, base * TT_GEN_SPEED, TT_GEN_LANE, rnd, extra);
     rowsRaw = []; for (let k = 0; k < laps; k++) one.forEach((r, i) => rowsRaw.push({ ...r, dist: r.dist + k * track.L, lapIdx: i }));
-  } else rowsRaw = genRows(track.L, lv, top, car.handling);
+  } else rowsRaw = genRows(track.L, lv, top, car.handling, Math.random, extra);
+  const obsMat = c.th.night ? matGlow : matVC; // obstacles glow after dark so they are easy to see
   const obsTypes = c.th.obs, typeOf = {};
   const rows = rowsRaw.map((r, ri) => ({ ...r, items: r.blocked.map(l => {
     // in a time trial each lap shows the very same obstacles
     const tk = tt ? r.lapIdx + ':' + l : ri + ':' + l;
-    const type = typeOf[tk] || (typeOf[tk] = obsTypes[(rnd() * obsTypes.length) | 0]), m = new T.Mesh(obsGeo[type], matVC);
+    const type = typeOf[tk] || (typeOf[tk] = obsTypes[(rnd() * obsTypes.length) | 0]), m = new T.Mesh(obsGeo[type], obsMat);
     placeOn(m, r.dist, laneOff(l)); m.visible = false; dyn.add(m);
     return { lane: l, type, hw: OBS[type].hw, m, hit: false, fly: null };
   }), done: false }));
@@ -675,7 +713,7 @@ function startRace(cid, n, opts = {}) {
     for (const g of opts.ghosts || []) { const d = decodeGhost(g.data); if (d) ghosts.push(mkGhost(g, d)); }
   }
   race = {
-    cfg, key, tt, c, car, lv, base, top, laps, finish: laps * track.L, rows, coins, pws, rivals, ghosts, state: 'countdown', cd: 3, time: 0, endT: 0,
+    cfg, key, tt, mods, c, car, lv, base, top, laps, finish: laps * track.L, rows, coins, pws, rivals, ghosts, state: 'countdown', cd: 3, time: 0, endT: 0,
     p: { dist: 0, lane: 1, d: 0, speed: 0, m: pm, sh, flame, boost: 0, invuln: 0, shield: car.id === 'pebble', magnet: 0, lastChange: -9, roll: 0, recover: 0, p2p: car.id === 'vortex' ? 1 : 0 },
     coinsN: 0, coinV: car.id === 'zip' ? 20 : 10, boostT: car.id === 'blaze' ? 6 : 3, dodges: 0, smashes: 0, crashes: 0, lapCrashes: 0, cleanLaps: 0, lap: 1, shake: 0, place: tt ? 1 : 4, lastBeep: 4, fov: 0,
     lapStart: 0, lapTimes: [], rec: { ts: [], ds: [] }, bestLap: null, prevBest: tt && save.tt[key] ? save.tt[key].best : 0,
@@ -989,7 +1027,7 @@ function hud() {
 // ---------------------------------------------------------------- results
 function showTTResults() {
   const R = race, n = R.lv.n, best = Math.min(...R.lapTimes), tg = ttTargets(track.L, R.lv), medal = medalFor(best, tg);
-  const mult = 1 + .1 * (n - 1), total = Math.round([50, 150, 300, 500][medal] * mult);
+  const mult = 1 + .1 * (n - 1) + .1 * R.mods.length, total = Math.round([50, 150, 300, 500][medal] * mult);
   save.points += total; save.races++;
   const rec = save.tt[R.key] || { best: Math.round(best * 1000), medal: 0 }; rec.medal = Math.max(rec.medal || 0, medal); save.tt[R.key] = rec;
   persist();
@@ -998,7 +1036,7 @@ function showTTResults() {
   $('#hud').hidden = true; $('#touch').hidden = true; hideMsg();
   ui(`<div class="panel" style="max-width:720px">
     <div class="res-top"><div class="place" style="font-size:clamp(48px,9vw,76px)">${medal ? MEDALS[medal] : '⏱'}</div><div><h2 style="margin:0">${medal ? MEDAL_NAMES[medal] + ' medal!' : 'Time trial done'}</h2>
-    <div class="muted"><b>${esc(R.c.name)}</b> · Level ${n} · ${esc(R.car.name)} · total ${fmtLap(R.time)}</div></div></div>
+    <div class="muted"><b>${esc(R.c.name)}</b> · Level ${n}${R.mods.map(m => ' · ' + modDef(m).icon + ' ' + modDef(m).name).join('')} · ${esc(R.car.name)} · total ${fmtLap(R.time)}</div></div></div>
     <table style="margin-top:12px"><tbody>${R.lapTimes.map((t, i) => `<tr${t === best ? ' style="background:#fff4f2"' : ''}><td>Lap ${i + 1}${t === best ? ' · best' : ''}</td><td class="n">${fmtLap(t)}</td></tr>`).join('')}
     ${[3, 2, 1].map(m => `<tr class="muted"><td>${MEDALS[m]} ${MEDAL_NAMES[m]} lap</td><td class="n">${best <= tg[m - 1] ? '✔ ' : ''}${fmtLap(tg[m - 1])}</td></tr>`).join('')}
     <tr class="total"><td>Points</td><td class="n">${fmtN(total)}</td></tr></tbody></table>
@@ -1011,7 +1049,7 @@ function showTTResults() {
 function showResults() {
   const R = race, n = R.lv.n, cid = R.c.id;
   if (R.tt) { showTTResults(); return; }
-  const base = [1000, 650, 400, 200][R.place - 1], mult = 1 + .1 * (n - 1);
+  const base = [1000, 650, 400, 200][R.place - 1], mult = 1 + .1 * (n - 1) + .1 * R.mods.length;
   const parts = [[ord(R.place) + ' place', base], ['Coins × ' + R.coinsN + (R.coinV > 10 ? ' (double)' : ''), R.coinsN * R.coinV], ['Dodges × ' + R.dodges, R.dodges * 25], ['Turbo smashes × ' + R.smashes, R.smashes * 50], ['Clean laps × ' + R.cleanLaps, R.cleanLaps * 250]];
   const sub = parts.reduce((a, b) => a + b[1], 0), total = Math.round(sub * mult);
   const stars = R.place === 1 ? (R.crashes <= 1 ? 3 : 2) : R.place <= 3 ? 1 : 0;
@@ -1029,10 +1067,10 @@ function showResults() {
   $('#hud').hidden = true; $('#touch').hidden = true; hideMsg();
   ui(`<div class="panel">
     <div class="res-top"><div class="place">${ord(R.place)}</div><div><h2 style="margin:0">${R.place === 1 ? 'Winner!' : R.place <= 3 ? 'On the podium!' : 'Keep practising!'}</h2>
-    <div class="muted"><b>${esc(R.c.name)}</b> · Level ${n} · ${esc(R.car.name)} · ${fmtT(R.time)} · ${R.crashes} crash${R.crashes === 1 ? '' : 'es'}</div></div>
+    <div class="muted"><b>${esc(R.c.name)}</b> · Level ${n}${R.mods.map(m => ' · ' + modDef(m).icon + ' ' + modDef(m).name).join('')} · ${esc(R.car.name)} · ${fmtT(R.time)} · ${R.crashes} crash${R.crashes === 1 ? '' : 'es'}</div></div>
     <div class="spacer"></div><div class="stars" aria-label="${stars} of 3 stars">${'<b>★</b>'.repeat(stars)}${'★'.repeat(3 - stars)}</div></div>
     <table style="margin-top:12px"><tbody>${parts.map(([a, b]) => `<tr><td>${esc(a)}</td><td class="n">${fmtN(b)}</td></tr>`).join('')}
-    <tr><td>Level ${n} bonus</td><td class="n">× ${mult.toFixed(1)}</td></tr>
+    <tr><td>Level ${n} bonus${R.mods.length ? ' + ' + R.mods.map(m => modDef(m).name).join(', ') : ''}</td><td class="n">× ${mult.toFixed(1)}</td></tr>
     <tr class="total"><td>Score</td><td class="n">${fmtN(total)}</td></tr></tbody></table>
     <div class="info">${total > prevBest ? 'New best on this level! ' : ''}You earned <b>${fmtN(total)}</b> points. Wallet: <b>${fmtN(save.points)}</b>.
       ${unlockedNow ? ` Level ${n + 1} unlocked!` : R.place > 3 && unlockedLv(cid) <= n ? ' Finish in the top 3 to unlock the next level.' : ''}
@@ -1043,7 +1081,7 @@ function showResults() {
 }
 
 // ---------------------------------------------------------------- menus
-const view = { circuit: save.circuit, level: 1, garageSel: save.car, mode: 'race' };
+const view = { circuit: save.circuit, level: 1, garageSel: save.car, mode: 'race', mods: [] };
 function ui(html) { $('#ui').innerHTML = html; }
 const walletHtml = () => `<span class="wallet">★ ${fmtN(save.points)} points</span>`;
 function statBars(c) {
@@ -1065,21 +1103,26 @@ function show(screen) {
       <div class="cards" style="margin-top:12px">${MODES.map(m => `<button class="card ${m.id === view.mode ? 'on' : ''}" data-mode="${m.id}"><h3>${esc(m.name)}</h3><p>${esc(m.blurb)}</p></button>`).join('')}</div>
       <div class="bar end"><button data-go="title">Back</button></div></div>`);
   } else if (screen === 'circuit') {
-    const c = circDef(view.circuit); setMenuScene(c.id, save.car, 'orbit');
+    const c = circDef(view.circuit); setMenuScene(c.id, save.car, 'orbit', view.mods);
     const ul = unlockedLv(c.id); if (view.level > ul || view.level < 1) view.level = ul;
-    const lv = LV(view.level), car = carDef(save.car), md = modeDef(view.mode), tt = md.id === 'tt', ttr = save.tt[trackKey(c.id, lv.n)];
-    const lvBadge = n => { if (!tt) { const st = save.stars[c.id + ':' + n] || 0; return '★'.repeat(st) + '☆'.repeat(3 - st); } const r = save.tt[trackKey(c.id, n)]; return r ? (MEDALS[r.medal] || '⏱') : '–'; };
+    view.mods = normMods(view.mods, c.id).filter(m => modOpen(c.id, m));
+    const lv = LV(view.level), car = carDef(save.car), md = modeDef(view.mode), tt = md.id === 'tt', ttr = save.tt[trackKey(c.id, lv.n, view.mods)];
+    const lvBadge = n => { if (!tt) { const st = save.stars[c.id + ':' + n] || 0; return '★'.repeat(st) + '☆'.repeat(3 - st); } const r = save.tt[trackKey(c.id, n, view.mods)]; return r ? (MEDALS[r.medal] || '⏱') : '–'; };
+    const cs = circStars(c.id), modBtns = MODS.filter(m => !(m.id === 'night' && c.th.night)).map(m => { const open = cs >= m.stars, on = view.mods.includes(m.id);
+      return `<button class="mod ${on ? 'go' : ''}" data-mod="${m.id}" aria-pressed="${on}" ${open ? '' : 'disabled'} title="${esc(m.blurb)}">${m.icon} ${esc(m.name)}${open ? '' : ` 🔒 ${m.stars}★`}</button>`; }).join('');
     ui(`<div class="panel"><div class="bar"><h2 style="margin:0">${tt ? 'Time Trial: pick a track' : 'Pick a circuit'}</h2><div class="spacer"></div><button data-go="modes">${esc(md.name)} ▾</button>${walletHtml()}</div>
       <div class="cards" style="margin-top:12px">${CIRCUITS.map(k => `<button class="card ${k.id === c.id ? 'on' : ''}" data-circ="${k.id}"><canvas width="300" height="130" data-prev="${k.id}"></canvas><h3>${esc(k.name)}</h3><p>${esc(k.blurb)}</p>
         <span class="tag">${unlockedLv(k.id)}/${MAXLV} levels</span></button>`).join('')}</div>
       <h3 style="margin-top:16px">Level</h3>
       <div class="levels">${Array.from({ length: MAXLV }, (_, i) => i + 1).map(n => `<button class="lv ${n === view.level ? 'on' : ''}" data-lv="${n}" ${n > ul ? 'disabled aria-label="Locked"' : ''}><b>${n > ul ? '🔒' : n}</b><small>${lvBadge(n)}</small></button>`).join('')}</div>
+      <h3 style="margin-top:14px">Track modifiers <small class="muted" style="font:800 14px Nunito,sans-serif">+10% points each · ${cs} ★ on this circuit</small></h3>
+      <div class="bar" style="margin-top:8px">${modBtns}</div>
       <div class="info">Level ${lv.n}: ${tt ? TT_LAPS : lv.laps} laps · ${'●'.repeat(Math.min(5, 1 + (lv.n >> 1)))} speed · ${'●'.repeat(Math.min(5, 1 + ((lv.n - 1) >> 1)))} obstacles${tt ? (ttr ? ` · your record ${fmtLap(ttr.best / 1000)} ${MEDALS[ttr.medal] || ''}` : ' · no record yet') : (save.best[c.id + ':' + lv.n] ? ' · best ' + fmtN(save.best[c.id + ':' + lv.n]) : '')}<br>
       <span class="muted">Your car: <b>${esc(car.name)}</b> (${esc(car.perk)}). ${tt ? 'Your best lap is saved as a ghost to race against. Levels unlock in Race mode.' : 'Finish in the top 3 to unlock the next level.'}</span></div>
       ${tt && Online.user ? `<div id="fghosts" class="info" style="background:#eef6ff"><span class="muted">Loading friends' ghosts…</span></div>` : tt && Online.enabled ? `<p class="muted" style="margin:8px 0 0;font-weight:700">Sign in to race your friends' ghosts.</p>` : ''}
       <div class="bar end"><button data-go="title">Back</button><button data-go="garage">Change car</button><button class="go" data-act="start">Start race</button></div></div>`);
     document.querySelectorAll('canvas[data-prev]').forEach(cv => trackPreview(circDef(cv.dataset.prev), cv));
-    if (tt && Online.user) loadFriendGhosts(trackKey(c.id, lv.n));
+    if (tt && Online.user) loadFriendGhosts(trackKey(c.id, lv.n, view.mods));
   } else if (screen === 'garage') {
     const sel = carDef(view.garageSel); setMenuScene(save.circuit, sel.id, 'garage');
     const owned = save.owned.includes(sel.id);
@@ -1131,6 +1174,7 @@ function show(screen) {
       <li>Hold <kbd>↓</kbd> or <kbd>S</kbd> (or the Brake button) to slow down.</li><li><kbd>P</kbd> or <kbd>Esc</kbd> pauses.</li></ul>
       <h3>Dodge and race</h3><ul><li>Obstacles always leave at least one lane open, with enough time to get there.</li><li>Crashing slows you right down, so the three rivals can catch you. Rival cars are solid: bump into one and you crash. Brake or switch lanes to get past.</li><li>Finish in the top 3 to unlock the next level. Even levels are faster; odd levels have more obstacles.</li></ul>
       <h3>Time Trial</h3><ul><li>No rivals: race the clock over ${TT_LAPS} laps. The obstacles are the same every lap and every time you play that level.</li><li>Your best lap is saved as a see-through <b>ghost</b> car. Race it to see if you are ahead (−) or behind (+).</li><li>Beat the medal times for 🥉 bronze, 🥈 silver and 🥇 gold.</li></ul>
+      <h3>Track modifiers</h3><ul>${MODS.map(m => `<li><b>${m.icon} ${esc(m.name)}</b>: ${esc(m.blurb)} Unlocks at ${m.stars} ★ on a circuit.</li>`).join('')}<li>Each modifier adds 10% to your points. Night and Rain give you a little extra time to react.</li></ul>
       <h3>Power-ups</h3><ul><li><b style="color:#ff7a00">Turbo</b>: a burst of speed. You smash through anything for 3 seconds.</li><li><b style="color:#0aa6dd">Shield</b>: blocks your next crash.</li><li><b style="color:#ff2d55">Magnet</b>: pulls in coins from every lane for 8 seconds.</li></ul>
       <h3>Car specials</h3><ul>${CARS.map(c => `<li><b>${esc(c.name)} · ${esc(c.perk)}</b>: ${esc(c.perkTxt)}</li>`).join('')}</ul>
       <h3>Points</h3><ul><li>1st place 1,000 · 2nd 650 · 3rd 400 · 4th 200</li><li>Coin 10 · last-second dodge 25 · Turbo smash or bash 50 · lap with no crash 250</li><li>Higher levels multiply your score. Spend points on faster cars in the Garage.</li><li>Stars: 3 for winning with at most one crash, 2 for winning, 1 for the podium.</li></ul>
@@ -1233,8 +1277,8 @@ function resume() { if (mode !== 'paused') return; mode = 'race'; ui(''); Snd.en
 
 // menu backdrop
 let menuStyle = 'orbit', orbitA = 0;
-function setMenuScene(cid, carId, style) {
-  buildWorld(circDef(cid)); clearDyn();
+function setMenuScene(cid, carId, style, mods) {
+  buildWorld(mods && mods.length ? circVariant(cid, mods) : circDef(cid)); clearDyn();
   menuCar = makeCar(carDef(carId)); menuCarId = carId; dyn.add(menuCar); placeOn(menuCar, 0, 0);
   menuStyle = style;
 }
@@ -1262,9 +1306,10 @@ $('#ui').addEventListener('click', async e => {
   if (b.dataset.lv) { view.level = +b.dataset.lv; show('circuit'); return; }
   if (b.dataset.car) { view.garageSel = b.dataset.car; show('garage'); return; }
   if (b.dataset.fghost) { const u = b.dataset.fghost; if (fg.pick.has(u)) fg.pick.delete(u); else if (fg.pick.size < MAX_FG) fg.pick.add(u); loadFriendGhosts(fg.key); return; }
+  if (b.dataset.mod) { const m = b.dataset.mod; view.mods = view.mods.includes(m) ? view.mods.filter(x => x !== m) : [...view.mods, m]; show('circuit'); return; }
   if (b.dataset.mode) { view.mode = b.dataset.mode; view.circuit = save.circuit; show('circuit'); return; }
   const a = b.dataset.act;
-  if (a === 'start') startRace(view.circuit, view.level, { mode: view.mode, ...(view.mode === 'tt' ? ghostOpts(trackKey(view.circuit, view.level)) : {}) });
+  if (a === 'start') startRace(view.circuit, view.level, { mode: view.mode, mods: view.mods, ...(view.mode === 'tt' ? ghostOpts(trackKey(view.circuit, view.level, view.mods)) : {}) });
   else if (a === 'retry') { const R = race; if (R) startRace(R.c.id, R.lv.n, { ...R.cfg, ...(R.tt ? ghostOpts(R.key) : {}) }); }
   else if (a === 'next') { const R = race; view.level = R.lv.n + 1; startRace(R.c.id, R.lv.n + 1, R.cfg); }
   else if (a === 'resume') resume();
@@ -1325,6 +1370,14 @@ function step(dt, t, draw = true) {
       for (let k = 0; k < 3; k++) { const o = (k === 1 ? 20 : 0); let v = a[i + k] - c.getComponent(k) - o; if (v < -80) a[i + k] += 160; else if (v > 80) a[i + k] -= 160; }
     }
     snowFx.geometry.attributes.position.needsUpdate = true;
+  }
+  if (rainFx) {
+    const a = rainFx.geometry.attributes.position.array, c = camera.position;
+    for (let i = 0; i < a.length; i += 6) {
+      a[i + 1] -= dt * 55; a[i + 4] -= dt * 55; a[i] += dt * 8; a[i + 3] += dt * 8;
+      for (let k = 0; k < 3; k++) { const o = k === 1 ? 10 : 0, v = a[i + k] - c.getComponent(k) - o, sp = k === 1 ? 60 : 120; let sh = 0; if (v < -sp / 2) sh = sp; else if (v > sp / 2) sh = -sp; if (sh) { a[i + k] += sh; a[i + 3 + k] += sh; } }
+    }
+    rainFx.geometry.attributes.position.needsUpdate = true;
   }
   if (draw) renderer.render(scene, camera);
 }
