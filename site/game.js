@@ -13,6 +13,9 @@ const fmtT = t => { const m = Math.floor(t / 60), s = t - m * 60; return m + ':'
 const fmtN = n => Math.round(n).toLocaleString('en-US');
 let seed = 1;
 const srnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+// seeded random numbers from a text key, so a track layout can be rebuilt exactly (time trials, ghosts, cups)
+const hashStr = s => { let h = 2166136261; for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619); return h >>> 0; };
+const mkRng = key => { let a = hashStr(String(key)) || 1; return () => { a = (a + 0x6D2B79F5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; };
 
 const LANE_W = 4.6, HALF = 7.4, CAR_HW = 0.95;
 const laneOff = l => (l - 1) * LANE_W;
@@ -49,10 +52,25 @@ function LV(n) {
     tag: n === 1 ? 'Warm-up' : (n % 2 === 0 ? 'Faster cars' : 'More obstacles'), rival: [0.9 + 0.006 * n, 0.935 + 0.006 * n, 0.965 + 0.007 * n] };
 }
 
+// ---------------------------------------------------------------- game modes
+const MODES = [
+  { id: 'race', name: 'Race', blurb: 'Race three rivals. Finish in the top 3 to unlock the next level.' },
+  { id: 'tt', name: 'Time Trial', blurb: 'No rivals, just you, the clock and your ghost. Same obstacles every lap. Win medals!' },
+];
+const modeDef = id => MODES.find(m => m.id === id) || MODES[0];
+const TT_LAPS = 3, GHOST_STEP = 2;            // ghosts record the car every 2 m of track
+const TT_GEN_SPEED = 1.25, TT_GEN_LANE = 0.25; // time-trial layouts are made for the fastest car with the slowest steering, so they are fair for every car
+const trackKey = (cid, n) => cid + '.l' + n;
+// medal times for one lap, from Pebble's flat-out lap time at the level's speed: [bronze, silver, gold] in seconds
+const ttTargets = (L, lv) => { const ref = L / lv.speed; return [ref * 1.18, ref * 1.06, ref * 0.98]; };
+const MEDALS = ['', '🥉', '🥈', '🥇'], MEDAL_NAMES = ['No medal', 'Bronze', 'Silver', 'Gold'];
+const medalFor = (t, tg) => t <= tg[2] ? 3 : t <= tg[1] ? 2 : t <= tg[0] ? 1 : 0;
+const fmtLap = t => { const m = Math.floor(t / 60), s = t - m * 60; return m + ':' + (s < 10 ? '0' : '') + s.toFixed(2); };
+
 // ---------------------------------------------------------------- save
 const SAVE_KEY = 'turboLanes.v1';           // guest progress on this device
 const acctKey = uid => 'turboLanes.acct.' + uid; // signed-in player's progress, cached on this device
-const defSave = () => ({ points: 0, owned: ['pebble'], car: 'pebble', circuit: 'meadow', unlocked: {}, stars: {}, best: {}, board: [], name: '', sound: false, music: false, races: 0 });
+const defSave = () => ({ points: 0, owned: ['pebble'], car: 'pebble', circuit: 'meadow', unlocked: {}, stars: {}, best: {}, board: [], name: '', sound: false, music: false, races: 0, tt: {} });
 const readLocal = k => { try { const s = JSON.parse(localStorage.getItem(k) || 'null'); return s && typeof s === 'object' ? s : null; } catch (e) { return null; } };
 const writeLocal = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { /* storage unavailable */ } };
 const Online = window.TLOnline || { enabled: false, user: null, onChange() {}, pushSave() {} };
@@ -81,6 +99,32 @@ async function syncAccount(fromSignUp) {
   if (!pick) pick = Object.assign(defSave(), { name: u.username });
   useSave(key, pick); writeLocal(key, save);
   if (remoteOk && (!remote || (save.updated || 0) > (remote.updated || 0))) Online.pushSave(save);
+}
+// ghosts (recorded laps) are kept apart from the save, which must stay small for the cloud
+const ghostStoreKey = () => saveKey + '.ghosts';
+const loadGhosts = () => readLocal(ghostStoreKey()) || {};
+function storeGhost(key, g) { const all = loadGhosts(); all[key] = g; writeLocal(ghostStoreKey(), all); }
+// A ghost is a list of samples, one every GHOST_STEP metres of a lap: time since the lap started and lane offset.
+// Packed as bytes (time step in 1/100 s as a varint, lane offset in 1/10 m) and base64: about 2 KB a lap.
+function encodeGhost(ts, ds) {
+  const b = [1]; let prev = 0;
+  for (let i = 0; i < ts.length; i++) {
+    const cs = Math.round(ts[i] * 100); let v = Math.max(0, cs - prev); prev += v;
+    while (v > 127) { b.push((v & 127) | 128); v >>>= 7; } b.push(v);
+    b.push(clamp(Math.round(ds[i] * 10), -120, 120) + 128);
+  }
+  let s = ''; for (const x of b) s += String.fromCharCode(x); return btoa(s);
+}
+function decodeGhost(str) {
+  try {
+    const s = atob(str); if (s.charCodeAt(0) !== 1) return null;
+    const ts = [], ds = []; let i = 1, cs = 0;
+    while (i < s.length) {
+      let v = 0, sh = 0, c; do { c = s.charCodeAt(i++); v |= (c & 127) << sh; sh += 7; } while (c & 128 && i < s.length);
+      cs += v; if (i >= s.length) break; ts.push(cs / 100); ds.push((s.charCodeAt(i++) - 128) / 10);
+    }
+    return ts.length > 1 ? { ts, ds } : null;
+  } catch (e) { return null; }
 }
 const unlockedLv = cid => clamp(save.unlocked[cid] || 1, 1, MAXLV);
 const carDef = id => CARS.find(c => c.id === id) || CARS[0];
@@ -544,6 +588,19 @@ function checkFair(rows, speed, laneTime) {
   return bad;
 }
 
+// Time-trial layout: one lap of rows, repeated every lap, so a ghost meets the same obstacles you do.
+// The gap from the last row of a lap to the first row of the next lap gets the same fairness check.
+function lapRows(L, lv, speed, laneTime, rng) {
+  const one = genRows(L + 60, { ...lv, laps: 1 }, speed, laneTime, rng);
+  const clearT = 7 / speed, steps = (A, Bs) => Math.max(...A.map(a => Math.min(...Bs.map(b => Math.abs(a - b)))));
+  while (one.length > 1) {
+    const a = one[one.length - 1], b = one[0];
+    if ((b.dist + L - a.dist) / speed >= REACTION + steps(a.free, b.free) * laneTime * 1.35 + clearT) break;
+    one.pop();
+  }
+  return one;
+}
+
 // ---------------------------------------------------------------- race
 let race = null, mode = 'menu', menuCar = null, menuCarId = null;
 const input = { brake: false };
@@ -559,22 +616,33 @@ function burst(pos, colors, n = 14, power = 9) {
 
 function clearDyn() { while (dyn.children.length) dyn.remove(dyn.children[0]); }
 
-function startRace(cid, n) {
-  const c = circDef(cid), car = carDef(save.car), lv = LV(n);
+function startRace(cid, n, opts = {}) {
+  const c = circDef(cid), car = carDef(save.car), lv = LV(n), modeId = modeDef(opts.mode).id, tt = modeId === 'tt';
+  const cfg = { mode: modeId, circuit: cid, level: n }, key = trackKey(cid, n);
   save.circuit = cid; persist();
   buildWorld(c); clearDyn();
   const base = lv.speed, top = base * car.speed;
-  const rowsRaw = genRows(track.L, lv, top, car.handling);
-  const obsTypes = c.th.obs;
-  const rows = rowsRaw.map(r => ({ ...r, items: r.blocked.map(l => {
-    const type = obsTypes[(Math.random() * obsTypes.length) | 0], m = new T.Mesh(obsGeo[type], matVC);
+  const laps = tt ? TT_LAPS : lv.laps, rnd = tt ? mkRng('tt:' + key) : Math.random;
+  let rowsRaw;
+  if (tt) { // the same lap layout repeated, built for the hardest case so it is fair for every car
+    const one = lapRows(track.L, lv, base * TT_GEN_SPEED, TT_GEN_LANE, rnd);
+    rowsRaw = []; for (let k = 0; k < laps; k++) one.forEach((r, i) => rowsRaw.push({ ...r, dist: r.dist + k * track.L, lapIdx: i }));
+  } else rowsRaw = genRows(track.L, lv, top, car.handling);
+  const obsTypes = c.th.obs, typeOf = {};
+  const rows = rowsRaw.map((r, ri) => ({ ...r, items: r.blocked.map(l => {
+    // in a time trial each lap shows the very same obstacles
+    const tk = tt ? r.lapIdx + ':' + l : ri + ':' + l;
+    const type = typeOf[tk] || (typeOf[tk] = obsTypes[(rnd() * obsTypes.length) | 0]), m = new T.Mesh(obsGeo[type], matVC);
     placeOn(m, r.dist, laneOff(l)); m.visible = false; dyn.add(m);
     return { lane: l, type, hw: OBS[type].hw, m, hit: false, fly: null };
   }), done: false }));
   // coins: a line in a lane that is open in the next row, between rows
   const coins = [], pws = [];
   let prevD = 120;
-  rows.forEach((r, i) => {
+  if (tt) { // no coins against the clock; a few Turbos and Shields in fixed places, the same every lap
+    const lapPw = rows.filter(r => r.dist < track.L).map((r, i) => i > 2 && i % 6 === 3 ? { lapDist: r.dist, lane: r.free[(rnd() * r.free.length) | 0], type: rnd() < .7 ? 'boost' : 'shield' } : null).filter(Boolean);
+    for (let k = 0; k < laps; k++) for (const w of lapPw) pws.push(mkPw(w.lapDist + k * track.L, w.lane, w.type));
+  } else rows.forEach((r, i) => {
     if (i % 2 === 0 || Math.random() < .35) {
       const lane = r.free[(Math.random() * r.free.length) | 0], span = r.dist - prevD, cnt = clamp(Math.floor(span / 9), 3, 6);
       for (let k = 0; k < cnt; k++) { const dist = r.dist - 9 - k * 7; if (dist < prevD + 6) break; coins.push(mkCoin(dist, lane)); }
@@ -586,7 +654,7 @@ function startRace(cid, n) {
     prevD = r.dist;
   });
   const pm = makeCar(car); dyn.add(pm);
-  const rivals = RIVALS.map((rv, i) => {
+  const rivals = tt ? [] : RIVALS.map((rv, i) => {
     const m = makeCar(rv); dyn.add(m);
     const fl = new T.Mesh(new T.ConeGeometry(.45, 2.2, 8), new T.MeshBasicMaterial({ color: 0xff9a1f })); fl.rotation.x = -Math.PI / 2; fl.position.set(0, .8, -3.0); fl.visible = false; m.userData.tilt.add(fl); m.userData.flame = fl;
     const mult = lv.rival[i];
@@ -596,14 +664,37 @@ function startRace(cid, n) {
   sh.position.y = 1.1; sh.visible = false; pm.userData.tilt.add(sh);
   const flame = new T.Mesh(new T.ConeGeometry(.45, 2.2, 8), new T.MeshBasicMaterial({ color: 0xff9a1f }));
   flame.rotation.x = -Math.PI / 2; flame.position.set(0, .7, -3.0); flame.visible = false; pm.userData.tilt.add(flame);
+  // ghosts: your best lap here (and, later, friends' laps passed in opts.ghosts)
+  const ghosts = [];
+  if (tt) {
+    const mine = loadGhosts()[key], dec = mine && decodeGhost(mine.data);
+    ghosts.push(mkGhost({ name: 'Your best', car: mine ? mine.car : car.id, lap: mine ? mine.ms / 1000 : 0, me: true }, dec));
+    for (const g of opts.ghosts || []) { const d = decodeGhost(g.data); if (d) ghosts.push(mkGhost(g, d)); }
+  }
   race = {
-    c, car, lv, base, top, laps: lv.laps, finish: lv.laps * track.L, rows, coins, pws, rivals, state: 'countdown', cd: 3, time: 0, endT: 0,
+    cfg, key, tt, c, car, lv, base, top, laps, finish: laps * track.L, rows, coins, pws, rivals, ghosts, state: 'countdown', cd: 3, time: 0, endT: 0,
     p: { dist: 0, lane: 1, d: 0, speed: 0, m: pm, sh, flame, boost: 0, invuln: 0, shield: car.id === 'pebble', magnet: 0, lastChange: -9, roll: 0, recover: 0, p2p: car.id === 'vortex' ? 1 : 0 },
-    coinsN: 0, coinV: car.id === 'zip' ? 20 : 10, boostT: car.id === 'blaze' ? 6 : 3, dodges: 0, smashes: 0, crashes: 0, lapCrashes: 0, cleanLaps: 0, lap: 1, shake: 0, place: 4, lastBeep: 4, fov: 0,
+    coinsN: 0, coinV: car.id === 'zip' ? 20 : 10, boostT: car.id === 'blaze' ? 6 : 3, dodges: 0, smashes: 0, crashes: 0, lapCrashes: 0, cleanLaps: 0, lap: 1, shake: 0, place: tt ? 1 : 4, lastBeep: 4, fov: 0,
+    lapStart: 0, lapTimes: [], rec: { ts: [], ds: [] }, bestLap: null, prevBest: tt && save.tt[key] ? save.tt[key].best : 0,
   };
   mode = 'race'; ui(''); $('#hud').hidden = false; $('#touch').hidden = !isTouch; $('#tt').hidden = car.id !== 'vortex';
+  $('#hl-pos').textContent = tt ? 'vs ghost' : 'Position'; $('#hl-coins').textContent = tt ? 'This lap' : 'Coins'; $('#hl-score').textContent = tt ? 'Best lap' : 'Score';
   Snd.init(); Snd.engineOn(); msg('3');
   camSnap = true;
+}
+// a see-through car that replays a recorded lap; it never collides with anything
+function mkGhost(info, dec) {
+  const m = makeCar(carDef(info.car), true);
+  for (const mt of m.userData.mats) { mt.transparent = true; mt.opacity = info.me ? .38 : .45; mt.depthWrite = false; }
+  m.children.forEach(ch => { if (ch !== m.userData.tilt) ch.visible = false; }); // no shadow blob
+  m.visible = false; dyn.add(m);
+  return { ...info, m, dec, i: 0 };
+}
+// time a ghost took to reach a distance into its lap (Infinity if it never got there)
+function ghostTimeAt(dec, lapPos) {
+  const x = lapPos / GHOST_STEP, i = Math.floor(x);
+  if (i + 1 >= dec.ts.length) return i < dec.ts.length ? dec.ts[i] : Infinity;
+  return lerp(dec.ts[i], dec.ts[i + 1], x - i);
 }
 function mkCoin(dist, lane) {
   const g = new T.Group(), m = new T.Mesh(coinGeo, coinMat); m.position.y = 1.3; g.add(m); placeOn(g, dist, laneOff(lane)); g.visible = false; dyn.add(g);
@@ -636,6 +727,23 @@ function crashPlayer(text) {
   p.speed *= R.car.id === 'comet' ? .65 : .3; if (R.car.id === 'comet') p.recover = 2;
   p.invuln = 1.6; R.crashes++; R.lapCrashes++; R.shake = .5; Snd.crash(); popup(text);
 }
+// a lap is complete: work out the exact time the line was crossed, keep the lap time, and in a time trial keep the best lap as a ghost
+function lapDone(R, boundary) {
+  const p = R.p, t = R.time - (p.dist - boundary) / Math.max(p.speed, 1), lt = t - R.lapStart;
+  R.lapTimes.push(lt); R.lapStart = t;
+  if (!R.tt) return;
+  const rec = R.rec; R.rec = { ts: [], ds: [] };
+  if (!R.bestLap || lt < R.bestLap) R.bestLap = lt;
+  const me = R.ghosts[0];
+  if (rec.ts.length > 10 && (!me.dec || lt < me.lap)) {
+    if (me.dec) popup('New best lap!');
+    me.dec = rec; me.lap = lt; me.car = R.car.id;
+    storeGhost(R.key, { ms: Math.round(lt * 1000), car: R.car.id, data: encodeGhost(rec.ts, rec.ds), at: Date.now() });
+    const tg = ttTargets(track.L, R.lv), rec2 = save.tt[R.key] || {};
+    save.tt[R.key] = { best: Math.round(lt * 1000), medal: Math.max(rec2.medal || 0, medalFor(lt, tg)) }; persist();
+  }
+  for (const g of R.ghosts) g.i = 0;
+}
 function fireBoost() { const R = race, p = R.p; p.boost = R.boostT; p.invuln = Math.max(p.invuln, R.boostT + .9); }
 function pushToPass() {
   const R = race; if (!R || R.state !== 'race' || mode !== 'race' || R.p.p2p <= 0) return;
@@ -667,18 +775,27 @@ function update(dt) {
 
   // laps and finish
   if (racing) {
+    if (R.tt) { // record the ghost: one sample every GHOST_STEP metres
+      const lapPos = p.dist - (R.lap - 1) * track.L, rec = R.rec;
+      while (rec.ts.length * GHOST_STEP <= lapPos && rec.ts.length * GHOST_STEP < track.L) {
+        const at = rec.ts.length * GHOST_STEP; rec.ts.push(Math.max(0, R.time - (lapPos - at) / Math.max(p.speed, 1) - R.lapStart)); rec.ds.push(p.d);
+      }
+    }
     const lap = Math.min(R.laps, Math.floor(p.dist / track.L) + 1);
     if (lap > R.lap) {
-      if (R.lapCrashes === 0) { R.cleanLaps++; popup('Clean lap! +250'); }
+      lapDone(R, (lap - 1) * track.L);
+      if (R.tt) popup('Lap ' + (lap - 1) + ': ' + fmtLap(R.lapTimes[R.lapTimes.length - 1]));
+      else if (R.lapCrashes === 0) { R.cleanLaps++; popup('Clean lap! +250'); }
       R.lapCrashes = 0; R.lap = lap;
       if (R.car.id === 'pebble' && !p.shield) { p.shield = true; popup('Bubble Lap: free Shield!'); }
       if (R.car.id === 'vortex') p.p2p = 1;
       msg(lap === R.laps ? 'Final lap!' : 'Lap ' + lap, 1400, true); Snd.power();
     }
     if (p.dist >= R.finish) {
+      lapDone(R, R.finish);
       if (R.lapCrashes === 0) { R.cleanLaps++; }
       R.place = 1 + R.rivals.filter(r => r.finished).length;
-      R.state = 'finished'; R.endT = 2.4; msg(R.place === 1 ? 'You win!' : 'Finish!', 2300, true); Snd.fanfare();
+      R.state = 'finished'; R.endT = 2.4; msg(R.tt ? 'Finish!' : R.place === 1 ? 'You win!' : 'Finish!', 2300, true); Snd.fanfare();
     }
   }
   if (R.state === 'finished') { R.endT -= dt; if (R.endT <= 0) { R.state = 'results'; showResults(); } }
@@ -804,6 +921,17 @@ function renderRace(dt, now) {
     car(r.m, r.dist, r.d, 0, false); r.m.userData.flame.visible = r.boost > 0;
     r.m.userData.tilt.rotation.y += r.spin * 9;
   }
+  // ghosts replay their lap, starting again each time you start a lap
+  const tl = R.time - R.lapStart, showG = R.state === 'race' || R.state === 'countdown';
+  for (const g of R.ghosts) {
+    if (!g.dec || !showG) { g.m.visible = false; continue; }
+    const { ts, ds } = g.dec, n = ts.length;
+    while (g.i + 1 < n && ts[g.i + 1] <= tl) g.i++;
+    let lp, gd;
+    if (g.i + 1 < n) { const f = clamp((tl - ts[g.i]) / Math.max(1e-3, ts[g.i + 1] - ts[g.i]), 0, 1); lp = (g.i + f) * GHOST_STEP; gd = lerp(ds[g.i], ds[g.i + 1], f); }
+    else { lp = lerp((n - 1) * GHOST_STEP, track.L, clamp((tl - ts[n - 1]) / Math.max(1e-3, g.lap - ts[n - 1]), 0, 1)); gd = ds[n - 1]; }
+    g.dist = (R.lap - 1) * track.L + lp; g.m.visible = true; car(g.m, g.dist, gd, 0, false);
+  }
   // visibility windows
   const lo = p.dist - VIEW_BEHIND, hi = p.dist + VIEW_AHEAD;
   for (const r of R.rows) for (const it of r.items) it.m.visible = (it.fly ? it.fly.t > 0 : true) && r.dist > lo && r.dist < hi + (it.fly ? 1e9 : 0);
@@ -828,20 +956,46 @@ const setT = (id, v) => { if (hudCache[id] !== v) { hudCache[id] = v; $(id).text
 function liveScore(R) { return R.coinsN * R.coinV + R.dodges * 25 + R.smashes * 50 + R.cleanLaps * 250; }
 function hud() {
   const R = race, p = R.p;
-  setT('#h-lap', Math.min(R.lap, R.laps) + '/' + R.laps); setT('#h-pos', ord(R.place)); setT('#h-t', fmtT(R.time));
-  setT('#h-coins', String(R.coinsN)); setT('#h-score', fmtN(liveScore(R))); setT('#h-spd', String(Math.round(p.speed * 4.2)));
+  setT('#h-lap', Math.min(R.lap, R.laps) + '/' + R.laps); setT('#h-t', fmtT(R.time)); setT('#h-spd', String(Math.round(p.speed * 4.2)));
+  if (R.tt) {
+    const me = R.ghosts[0], lapPos = p.dist - (R.lap - 1) * track.L, tl = Math.max(0, R.time - R.lapStart);
+    let dl = '–'; if (me.dec && R.state === 'race' && lapPos > 20) { const gt = ghostTimeAt(me.dec, lapPos); if (gt < Infinity) { const df = tl - gt; dl = (df >= 0 ? '+' : '−') + Math.abs(df).toFixed(1); } }
+    setT('#h-pos', dl); setT('#h-coins', fmtLap(R.state === 'race' ? tl : R.lapTimes[R.lapTimes.length - 1] || 0)); setT('#h-score', me.dec ? fmtLap(me.lap) : '–');
+  } else { setT('#h-pos', ord(R.place)); setT('#h-coins', String(R.coinsN)); setT('#h-score', fmtN(liveScore(R))); }
   const pw = []; if (p.boost > 0) pw.push(['Turbo', p.boost, PW.boost.css]); if (p.shield) pw.push(['Shield', -1, PW.shield.css]); if (p.magnet > 0) pw.push(['Magnet', p.magnet, PW.magnet.css]); if (p.p2p > 0) pw.push([isTouch ? 'Push-to-Pass ready' : 'Push-to-Pass ready (Space)', -1, '#a23cff']);
   const html = pw.map(([n, t, c]) => `<div class="chip" style="--c:${c}">${n}${t > 0 ? ' ' + Math.ceil(t) + 's' : ''}</div>`).join('');
   if (hudCache.pw !== html) { hudCache.pw = html; $('#h-pw').innerHTML = html; }
   const mc = $('#mini'), x = mc.getContext('2d'); x.clearRect(0, 0, 260, 260); x.drawImage(miniImg, 0, 0);
   const dot = (dist, col, r) => { const [a, b] = miniXf(track.frame(dist, F3).pos); x.fillStyle = col; x.beginPath(); x.arc(a, b, r, 0, 6.283); x.fill(); };
   for (const rv of R.rivals) dot(rv.dist, rv.dot, 8);
+  for (const g of R.ghosts) if (g.m.visible) dot(g.dist, 'rgba(255,255,255,.6)', 7);
   dot(p.dist, '#fff', 11); dot(p.dist, '#' + new T.Color(R.car.color).getHexString(), 8);
 }
 
 // ---------------------------------------------------------------- results
+function showTTResults() {
+  const R = race, n = R.lv.n, best = Math.min(...R.lapTimes), tg = ttTargets(track.L, R.lv), medal = medalFor(best, tg);
+  const mult = 1 + .1 * (n - 1), total = Math.round([50, 150, 300, 500][medal] * mult);
+  save.points += total; save.races++;
+  const rec = save.tt[R.key] || { best: Math.round(best * 1000), medal: 0 }; rec.medal = Math.max(rec.medal || 0, medal); save.tt[R.key] = rec;
+  persist();
+  const newRec = !R.prevBest || best * 1000 < R.prevBest - .5;
+  Snd.engineOff();
+  $('#hud').hidden = true; $('#touch').hidden = true; hideMsg();
+  ui(`<div class="panel" style="max-width:720px">
+    <div class="res-top"><div class="place" style="font-size:clamp(48px,9vw,76px)">${medal ? MEDALS[medal] : '⏱'}</div><div><h2 style="margin:0">${medal ? MEDAL_NAMES[medal] + ' medal!' : 'Time trial done'}</h2>
+    <div class="muted"><b>${esc(R.c.name)}</b> · Level ${n} · ${esc(R.car.name)} · total ${fmtLap(R.time)}</div></div></div>
+    <table style="margin-top:12px"><tbody>${R.lapTimes.map((t, i) => `<tr${t === best ? ' style="background:#fff4f2"' : ''}><td>Lap ${i + 1}${t === best ? ' · best' : ''}</td><td class="n">${fmtLap(t)}</td></tr>`).join('')}
+    ${[3, 2, 1].map(m => `<tr class="muted"><td>${MEDALS[m]} ${MEDAL_NAMES[m]} lap</td><td class="n">${best <= tg[m - 1] ? '✔ ' : ''}${fmtLap(tg[m - 1])}</td></tr>`).join('')}
+    <tr class="total"><td>Points</td><td class="n">${fmtN(total)}</td></tr></tbody></table>
+    <div class="info">${newRec ? `New record on this level! ${R.prevBest ? 'Your ghost is now even faster.' : 'Race again to chase your ghost.'}` : `Your record is still ${fmtLap((save.tt[R.key].best || 0) / 1000)}.`} You earned <b>${fmtN(total)}</b> points. Wallet: <b>${fmtN(save.points)}</b>.
+      ${medal < 3 ? ` Tip: crashes cost lots of time, and Turbos and the Bubble Shield help you go faster.` : ''}</div>
+    <div class="bar end"><button data-go="title">Menu</button><button data-go="circuit">Pick a track</button><button class="go" data-act="retry">Try again</button>
+    ${n < MAXLV && unlockedLv(R.c.id) > n ? `<button data-act="next">Next level</button>` : ''}</div></div>`);
+}
 function showResults() {
   const R = race, n = R.lv.n, cid = R.c.id;
+  if (R.tt) { showTTResults(); return; }
   const base = [1000, 650, 400, 200][R.place - 1], mult = 1 + .1 * (n - 1);
   const parts = [[ord(R.place) + ' place', base], ['Coins × ' + R.coinsN + (R.coinV > 10 ? ' (double)' : ''), R.coinsN * R.coinV], ['Dodges × ' + R.dodges, R.dodges * 25], ['Turbo smashes × ' + R.smashes, R.smashes * 50], ['Clean laps × ' + R.cleanLaps, R.cleanLaps * 250]];
   const sub = parts.reduce((a, b) => a + b[1], 0), total = Math.round(sub * mult);
@@ -874,7 +1028,7 @@ function showResults() {
 }
 
 // ---------------------------------------------------------------- menus
-const view = { circuit: save.circuit, level: 1, garageSel: save.car };
+const view = { circuit: save.circuit, level: 1, garageSel: save.car, mode: 'race' };
 function ui(html) { $('#ui').innerHTML = html; }
 const walletHtml = () => `<span class="wallet">★ ${fmtN(save.points)} points</span>`;
 function statBars(c) {
@@ -886,21 +1040,27 @@ function show(screen) {
   if (screen === 'title') {
     setMenuScene(save.circuit, save.car, 'orbit');
     ui(`<div class="title"><h1>Turbo<br><span>Lanes</span></h1><div class="flag"></div>${walletHtml()}<br>
-      <button class="go big" data-go="circuit">Race</button>
+      <button class="go big" data-go="modes">Race</button>
       <div class="bar"><button data-go="garage">Garage</button><button data-go="board">Leaderboard</button><button data-go="help">How to play</button></div>
       ${accountRow()}
       <div class="bar"><button data-act="sound">Sound: ${save.sound ? 'on' : 'off'}</button><button data-act="music">Music: ${save.music ? 'on' : 'off'}</button></div></div>`);
+  } else if (screen === 'modes') {
+    setMenuScene(save.circuit, save.car, 'orbit');
+    ui(`<div class="panel" style="max-width:720px"><div class="bar"><h2 style="margin:0">Pick a game</h2><div class="spacer"></div>${walletHtml()}</div>
+      <div class="cards" style="margin-top:12px">${MODES.map(m => `<button class="card ${m.id === view.mode ? 'on' : ''}" data-mode="${m.id}"><h3>${esc(m.name)}</h3><p>${esc(m.blurb)}</p></button>`).join('')}</div>
+      <div class="bar end"><button data-go="title">Back</button></div></div>`);
   } else if (screen === 'circuit') {
     const c = circDef(view.circuit); setMenuScene(c.id, save.car, 'orbit');
     const ul = unlockedLv(c.id); if (view.level > ul || view.level < 1) view.level = ul;
-    const lv = LV(view.level), car = carDef(save.car);
-    ui(`<div class="panel"><div class="bar"><h2 style="margin:0">Pick a circuit</h2><div class="spacer"></div>${walletHtml()}</div>
+    const lv = LV(view.level), car = carDef(save.car), md = modeDef(view.mode), tt = md.id === 'tt', ttr = save.tt[trackKey(c.id, lv.n)];
+    const lvBadge = n => { if (!tt) { const st = save.stars[c.id + ':' + n] || 0; return '★'.repeat(st) + '☆'.repeat(3 - st); } const r = save.tt[trackKey(c.id, n)]; return r ? (MEDALS[r.medal] || '⏱') : '–'; };
+    ui(`<div class="panel"><div class="bar"><h2 style="margin:0">${tt ? 'Time Trial: pick a track' : 'Pick a circuit'}</h2><div class="spacer"></div><button data-go="modes">${esc(md.name)} ▾</button>${walletHtml()}</div>
       <div class="cards" style="margin-top:12px">${CIRCUITS.map(k => `<button class="card ${k.id === c.id ? 'on' : ''}" data-circ="${k.id}"><canvas width="300" height="130" data-prev="${k.id}"></canvas><h3>${esc(k.name)}</h3><p>${esc(k.blurb)}</p>
         <span class="tag">${unlockedLv(k.id)}/${MAXLV} levels</span></button>`).join('')}</div>
       <h3 style="margin-top:16px">Level</h3>
-      <div class="levels">${Array.from({ length: MAXLV }, (_, i) => i + 1).map(n => { const st = save.stars[c.id + ':' + n] || 0; return `<button class="lv ${n === view.level ? 'on' : ''}" data-lv="${n}" ${n > ul ? 'disabled aria-label="Locked"' : ''}><b>${n > ul ? '🔒' : n}</b><small>${'★'.repeat(st)}${'☆'.repeat(3 - st)}</small></button>`; }).join('')}</div>
-      <div class="info">Level ${lv.n}: ${lv.tag} · ${lv.laps} laps · ${'●'.repeat(Math.min(5, 1 + (lv.n >> 1)))} speed · ${'●'.repeat(Math.min(5, 1 + ((lv.n - 1) >> 1)))} obstacles${save.best[c.id + ':' + lv.n] ? ' · best ' + fmtN(save.best[c.id + ':' + lv.n]) : ''}<br>
-      <span class="muted">Your car: <b>${esc(car.name)}</b> (${esc(car.perk)}). Finish in the top 3 to unlock the next level.</span></div>
+      <div class="levels">${Array.from({ length: MAXLV }, (_, i) => i + 1).map(n => `<button class="lv ${n === view.level ? 'on' : ''}" data-lv="${n}" ${n > ul ? 'disabled aria-label="Locked"' : ''}><b>${n > ul ? '🔒' : n}</b><small>${lvBadge(n)}</small></button>`).join('')}</div>
+      <div class="info">Level ${lv.n}: ${tt ? TT_LAPS : lv.laps} laps · ${'●'.repeat(Math.min(5, 1 + (lv.n >> 1)))} speed · ${'●'.repeat(Math.min(5, 1 + ((lv.n - 1) >> 1)))} obstacles${tt ? (ttr ? ` · your record ${fmtLap(ttr.best / 1000)} ${MEDALS[ttr.medal] || ''}` : ' · no record yet') : (save.best[c.id + ':' + lv.n] ? ' · best ' + fmtN(save.best[c.id + ':' + lv.n]) : '')}<br>
+      <span class="muted">Your car: <b>${esc(car.name)}</b> (${esc(car.perk)}). ${tt ? 'Your best lap is saved as a ghost to race against. Levels unlock in Race mode.' : 'Finish in the top 3 to unlock the next level.'}</span></div>
       <div class="bar end"><button data-go="title">Back</button><button data-go="garage">Change car</button><button class="go" data-act="start">Start race</button></div></div>`);
     document.querySelectorAll('canvas[data-prev]').forEach(cv => trackPreview(circDef(cv.dataset.prev), cv));
   } else if (screen === 'garage') {
@@ -953,6 +1113,7 @@ function show(screen) {
       <ul><li>Your car drives itself. Switch lanes with <kbd>←</kbd> <kbd>→</kbd> or <kbd>A</kbd> <kbd>D</kbd>. On a phone or tablet, tap the arrow buttons or the left/right side of the screen.</li>
       <li>Hold <kbd>↓</kbd> or <kbd>S</kbd> (or the Brake button) to slow down.</li><li><kbd>P</kbd> or <kbd>Esc</kbd> pauses.</li></ul>
       <h3>Dodge and race</h3><ul><li>Obstacles always leave at least one lane open, with enough time to get there.</li><li>Crashing slows you right down, so the three rivals can catch you. Rival cars are solid: bump into one and you crash. Brake or switch lanes to get past.</li><li>Finish in the top 3 to unlock the next level. Even levels are faster; odd levels have more obstacles.</li></ul>
+      <h3>Time Trial</h3><ul><li>No rivals: race the clock over ${TT_LAPS} laps. The obstacles are the same every lap and every time you play that level.</li><li>Your best lap is saved as a see-through <b>ghost</b> car. Race it to see if you are ahead (−) or behind (+).</li><li>Beat the medal times for 🥉 bronze, 🥈 silver and 🥇 gold.</li></ul>
       <h3>Power-ups</h3><ul><li><b style="color:#ff7a00">Turbo</b>: a burst of speed. You smash through anything for 3 seconds.</li><li><b style="color:#0aa6dd">Shield</b>: blocks your next crash.</li><li><b style="color:#ff2d55">Magnet</b>: pulls in coins from every lane for 8 seconds.</li></ul>
       <h3>Car specials</h3><ul>${CARS.map(c => `<li><b>${esc(c.name)} · ${esc(c.perk)}</b>: ${esc(c.perkTxt)}</li>`).join('')}</ul>
       <h3>Points</h3><ul><li>1st place 1,000 · 2nd 650 · 3rd 400 · 4th 200</li><li>Coin 10 · last-second dodge 25 · Turbo smash or bash 50 · lap with no crash 250</li><li>Higher levels multiply your score. Spend points on faster cars in the Garage.</li><li>Stars: 3 for winning with at most one crash, 2 for winning, 1 for the podium.</li></ul>
@@ -1052,10 +1213,11 @@ $('#ui').addEventListener('click', async e => {
   if (b.dataset.circ) { view.circuit = b.dataset.circ; save.circuit = b.dataset.circ; persist(); view.level = unlockedLv(view.circuit); show('circuit'); return; }
   if (b.dataset.lv) { view.level = +b.dataset.lv; show('circuit'); return; }
   if (b.dataset.car) { view.garageSel = b.dataset.car; show('garage'); return; }
+  if (b.dataset.mode) { view.mode = b.dataset.mode; view.circuit = save.circuit; show('circuit'); return; }
   const a = b.dataset.act;
-  if (a === 'start') startRace(view.circuit, view.level);
-  else if (a === 'retry') { const R = race; if (R) startRace(R.c.id, R.lv.n); }
-  else if (a === 'next') { const R = race; startRace(R.c.id, R.lv.n + 1); }
+  if (a === 'start') startRace(view.circuit, view.level, { mode: view.mode });
+  else if (a === 'retry') { const R = race; if (R) startRace(R.c.id, R.lv.n, R.cfg); }
+  else if (a === 'next') { const R = race; view.level = R.lv.n + 1; startRace(R.c.id, R.lv.n + 1, R.cfg); }
   else if (a === 'resume') resume();
   else if (a === 'signin' || a === 'signup') { view.authMode = a === 'signup' ? 'up' : 'in'; show('account'); }
   else if (a === 'authswap') { view.authMode = view.authMode === 'up' ? 'in' : 'up'; show('account'); }
@@ -1126,6 +1288,6 @@ if (Online.enabled) {
 requestAnimationFrame(frame);
 
 // test hooks (harmless for players)
-window.__tl = { genRows, checkFair, LV, CARS, CIRCUITS, buildTrack, get race() { return race; }, get mode() { return mode; }, startRace, steer, show,
+window.__tl = { genRows, checkFair, lapRows, encodeGhost, decodeGhost, mkRng, ttTargets, loadGhosts, get track() { return track; }, LV, CARS, CIRCUITS, buildTrack, get race() { return race; }, get mode() { return mode; }, startRace, steer, show,
   stop() { running = false; }, step(dt, n = 1, draw = false) { for (let i = 0; i < n; i++) step(dt, performance.now() / 1000, draw && i === n - 1); }, save: () => save, input };
 })();
