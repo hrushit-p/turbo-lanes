@@ -36,13 +36,13 @@ const RIVALS = [
   { name: 'Dizzy Dev', shape: 'buggy', color: 0xff9f1c, accent: 0x222222, dot: '#ff9f1c' },
 ];
 const CIRCUITS = [
-  { id: 'meadow', name: 'Sunny Meadows', blurb: 'Rolling green hills and friendly bends.', R: 200, shape: [[2, .16, .4], [3, .1, 1.7], [5, .06, .3]], hills: [[2, 13, 0], [5, 3.5, 1]],
+  { id: 'meadow', name: 'Thunder Ridge', blurb: 'Rolling green hills, big ridges and friendly bends.', R: 200, shape: [[2, .16, .4], [3, .1, 1.7], [5, .06, .3]], hills: [[2, 13, 0], [5, 3.5, 1]],
     th: { sky: 0x4aa8f0, hor: 0xdff2ff, fog: 0xcfe7f7, g1: 0x6cbd4c, g2: 0x57a33e, steep: 0x7c8f3a, road: 0x474b53, curb: [0xe53b2f, 0xf4f4f4], shoulder: 0xc2a77a, hill: 7, hemi: [0xffffff, 0x6a8a4a, .8], sun: .7, scen: 'meadow', obs: ['cone', 'barrel', 'barrier', 'crate'], mtn: 0x6f93b0, cap: 0xffffff } },
-  { id: 'canyon', name: 'Desert Canyon', blurb: 'Big sandy hills and long sweeping curves.', R: 215, shape: [[3, .17, 0], [5, .06, 2], [7, .025, 1]], hills: [[3, 15, .5], [7, 3, 0]],
+  { id: 'canyon', name: 'Volcano Loop', blurb: 'Red-hot rocks, big sandy hills and long sweeping curves.', R: 215, shape: [[3, .17, 0], [5, .06, 2], [7, .025, 1]], hills: [[3, 15, .5], [7, 3, 0]],
     th: { sky: 0x4f9fe6, hor: 0xffe6bb, fog: 0xf2dbb2, g1: 0xe4b46f, g2: 0xd6a05c, steep: 0xc0703f, road: 0x4b4440, curb: [0xd84315, 0xfff3e0], shoulder: 0xc98d52, hill: 5, hemi: [0xfff4e0, 0xa0703a, .8], sun: .75, scen: 'canyon', obs: ['cone', 'barrel', 'rock', 'crate'], mtn: 0xb35a32, cap: 0xd98a52 } },
-  { id: 'frost', name: 'Frosty Peaks', blurb: 'Hairpin mountain pass at sunset, in falling snow.', R: 190, shape: [[4, .15, .7], [2, .1, 0], [6, .03, 1.2]], hills: [[1, 20, 1], [3, 6, 0], [6, 2.5, .4]],
+  { id: 'frost', name: 'Frostbite Pass', blurb: 'Hairpin mountain pass at sunset, in falling snow.', R: 190, shape: [[4, .15, .7], [2, .1, 0], [6, .03, 1.2]], hills: [[1, 20, 1], [3, 6, 0], [6, 2.5, .4]],
     th: { sky: 0x2c2f73, hor: 0xffa9c0, fog: 0xd6c4e4, g1: 0xf7f6ff, g2: 0xe6e4f6, steep: 0x8b8fc0, road: 0x5b6a86, curb: [0x7b4dff, 0xffffff], shoulder: 0xffffff, hill: 18, hemi: [0xffe4f0, 0x7d86c8, .85], sun: .7, sunC: 0xffb38a, scen: 'frost', snow: true, banks: true, obs: ['cone', 'snowman', 'barrier', 'barrel'], mtn: 0x4d4f8f, cap: 0xffe6f2 } },
-  { id: 'neon', name: 'Neon City', blurb: 'Night race through glowing city streets.', R: 205, shape: [[4, .12, .25], [8, .03, 0], [5, .04, 1]], hills: [[2, 7, 0], [3, 3, 1]],
+  { id: 'neon', name: 'Neon City Circuit', blurb: 'Night race through glowing city streets.', R: 205, shape: [[4, .12, .25], [8, .03, 0], [5, .04, 1]], hills: [[2, 7, 0], [3, 3, 1]],
     th: { sky: 0x070a24, hor: 0x40206a, fog: 0x1c1540, g1: 0x2a2c40, g2: 0x232536, steep: 0x2a2c40, road: 0x2c2e3c, curb: [0xff2fa0, 0x2ff3ff], shoulder: 0x3a3c52, hill: 0, hemi: [0x9a9aff, 0x303050, .85], sun: .35, night: true, scen: 'neon', obs: ['cone', 'barrier', 'barrel', 'crate'], mtn: 0x1b1d36, cap: 0x1b1d36 } },
 ];
 const MAXLV = 10;
