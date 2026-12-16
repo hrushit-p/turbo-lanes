@@ -111,7 +111,7 @@ kbd{background:var(--ink);color:#fff;border-radius:6px;padding:1px 7px;font-weig
 #pause{position:absolute;top:78px;right:12px;pointer-events:auto;background:rgba(10,12,18,.62);color:#fff;width:48px;padding:0;font-size:18px}
 #touch{position:fixed;left:0;right:0;bottom:0;display:flex;justify-content:space-between;align-items:flex-end;padding:0 12px 14px;pointer-events:none;z-index:6}
 #touch button{pointer-events:auto;width:96px;height:96px;border-radius:50%;background:rgba(255,255,255,.22);color:#fff;font-size:34px;border:3px solid rgba(255,255,255,.5);touch-action:none}
-#touch #tb,#touch #tt,#touch #th{width:84px;height:60px;border-radius:16px;font-size:16px;pointer-events:auto}
+#touch #tb,#touch #tt{width:84px;height:60px;border-radius:16px;font-size:16px;pointer-events:auto}
 #touch #tt{background:rgba(162,60,255,.55)}
 #touch #tt[hidden]{display:none}
 .perk{margin-top:6px!important;font-size:13px!important;color:var(--ink)!important}
@@ -141,7 +141,10 @@ body.touch #h-speed{bottom:124px}
 .pips i.on{background:var(--red)}
 .pips i.m{outline:2px dashed var(--gold);outline-offset:1px}
 .stats-big{max-width:420px}
-#touch #th{height:44px;font-size:22px}
+#horn{position:absolute;top:134px;right:12px;pointer-events:auto;background:rgba(10,12,18,.62);color:#fff;width:48px;height:48px;padding:0;font-size:24px;touch-action:none}
+#horn:active{transform:scale(.92)}
+#horn small{position:absolute;right:56px;top:14px;font-size:12px;font-weight:800;white-space:nowrap;opacity:.85}
+body.touch #horn small{display:none}
 .chatlog{background:#f2f4f7;border-radius:14px;padding:8px;max-height:260px;min-height:60px;overflow:auto;margin-top:10px;display:flex;flex-direction:column;gap:6px}
 .cm{display:flex}.cm span{background:#fff;border-radius:14px;padding:6px 12px;font-weight:700;max-width:85%;overflow-wrap:anywhere;user-select:text;-webkit-user-select:text}
 .cm.mine{justify-content:flex-end}.cm.mine span{background:var(--sky);color:#fff}
@@ -161,13 +164,14 @@ input[type=text]{user-select:text;-webkit-user-select:text}
   <div class="hb" id="h-time"><small>Time</small><span class="disp" id="h-t">0:00.0</span></div>
   <div class="hb" id="h-right"><div><small id="hl-coins">Coins</small><span class="disp" id="h-coins">0</span></div><div><small id="hl-score">Score</small><span class="disp" id="h-score">0</span></div></div>
   <button id="pause" aria-label="Pause">II</button>
+  <button id="horn" aria-label="Horn">📯<small>H</small></button>
   <div id="h-pw"></div>
   <canvas id="mini" width="260" height="260"></canvas>
   <div class="hb" id="h-speed"><small>km/h</small><span class="disp" id="h-spd">0</span></div>
   <div id="msg"></div>
   <div id="pops"></div>
 </div>
-<div id="touch" hidden><button id="tl" aria-label="Left">◀</button><span style="display:flex;flex-direction:column;gap:8px;align-items:center"><button id="tt" hidden>Turbo</button><button id="th" aria-label="Horn">📯</button><button id="tb">Brake</button></span><button id="tr" aria-label="Right">▶</button></div>
+<div id="touch" hidden><button id="tl" aria-label="Left">◀</button><span style="display:flex;flex-direction:column;gap:8px;align-items:center"><button id="tt" hidden>Turbo</button><button id="tb">Brake</button></span><button id="tr" aria-label="Right">▶</button></div>
 <div id="ui"></div>
 <script src="three.min.js"></script>
 <script src="supabase.js"></script>
