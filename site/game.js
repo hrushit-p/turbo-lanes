@@ -765,7 +765,13 @@ function updateTrail(dt, R) {
 }
 function clearTrail() { for (const q of trailPool) { q.life = 0; q.m.visible = false; } }
 let hornCd = 0;
-function honk() { if (!race || mode !== 'race' || hornCd > 0) return; hornCd = .6; Snd.horn(save.look.horn); }
+// your horn: the 📯 button or H. In a friend race the others hear it too (at most one honk every 0.6 s)
+function honk() {
+  const R = race; if (!R || mode !== 'race' || hornCd > 0 || R.state === 'results') return;
+  hornCd = .6; Snd.init(); Snd.horn(save.look.horn); popup('📯 Honk!');
+  if (!save.sound && !R.hornTip) { R.hornTip = true; popup('Sound is off. Turn it on in Pause to hear horns!', true); }
+  if (R.mp && lob.ch) lob.ch.send('horn', { u: lobMe(), r: R.mp.race_no, h: save.look.horn });
+}
 function clearDyn() { while (dyn.children.length) dyn.remove(dyn.children[0]); }
 
 function startRace(cid, n, opts = {}) {
@@ -1341,7 +1347,7 @@ function show(screen) {
       foot = `<div class="spacer"></div>` + buyFoot(pv, 'paint');
     } else if (tab === 'trails' || tab === 'horns') {
       const kind = tab === 'trails' ? 'trail' : 'horn', list = tab === 'trails' ? TRAILS : HORNS, cur = save.look[kind], pv = list.find(x => x.id === view.previewItem);
-      body = `<p class="muted" style="margin:0 0 8px;font-weight:700">${tab === 'trails' ? 'A trail puffs out behind your car while you race.' : `Honk with <kbd>H</kbd>${isTouch ? ' or the 📯 button' : ''} while you race. Tap one to hear it.`}</p><div class="swatches">${list.map(it => { const own = save.cos[kind].includes(it.id);
+      body = `<p class="muted" style="margin:0 0 8px;font-weight:700">${tab === 'trails' ? 'A trail puffs out behind your car while you race.' : `Honk with <kbd>H</kbd> or the 📯 button while you race. Friends in a friend race hear it too. Tap one to hear it.`}</p><div class="swatches">${list.map(it => { const own = save.cos[kind].includes(it.id);
         return `<button class="swatch ${(view.previewItem || cur) === it.id ? 'on' : ''}" data-item="${it.id}" data-kind="${kind}">${kind === 'trail' ? `<i style="background:${it.cols.length ? `linear-gradient(90deg,${it.cols.map(hex).join(',')})` : '#dfe3e8'}"></i>` : '<i class="horn">📯</i>'}<b>${esc(it.name)}</b><small>${it.id === cur ? 'Using' : own ? 'Owned' : '★ ' + fmtN(it.price)}</small></button>`; }).join('')}</div>`;
       foot = `<div class="spacer"></div>` + buyFoot(pv, kind);
     } else {
@@ -1409,7 +1415,7 @@ function show(screen) {
       <h3>Track modifiers</h3><ul>${MODS.map(m => `<li><b>${m.icon} ${esc(m.name)}</b>: ${esc(m.blurb)} Unlocks at ${m.stars} ★ on a circuit.</li>`).join('')}<li>Each modifier adds 10% to your points. Night and Rain give you a little extra time to react.</li></ul>
       <h3>Power-ups</h3><ul><li><b style="color:#ff7a00">Turbo</b>: a burst of speed. You smash through anything for 3 seconds.</li><li><b style="color:#0aa6dd">Shield</b>: blocks your next crash.</li><li><b style="color:#ff2d55">Magnet</b>: pulls in coins from every lane for 8 seconds.</li></ul>
       <h3>Car specials</h3><ul>${CARS.map(c => `<li><b>${esc(c.name)} · ${esc(c.perk)}</b>: ${esc(c.perkTxt)}</li>`).join('')}</ul>
-      <h3>Garage</h3><ul><li>Spend points on new cars, paint, trails and horns (press <kbd>H</kbd> to honk).</li><li>Upgrades make a car a little faster, steer quicker or boost longer. Rivals speed up a bit too, so races stay fair and close.</li><li>Trophies from the cups unlock special paints.</li></ul>
+      <h3>Garage</h3><ul><li>Spend points on new cars, paint, trails and horns (honk with <kbd>H</kbd> or the 📯 button in a race; friends in a friend race hear it too).</li><li>Upgrades make a car a little faster, steer quicker or boost longer. Rivals speed up a bit too, so races stay fair and close.</li><li>Trophies from the cups unlock special paints.</li></ul>
       <h3>Points</h3><ul><li>1st place 1,000 · 2nd 650 · 3rd 400 · 4th 200</li><li>Coin 10 · last-second dodge 25 · Turbo smash or bash 50 · lap with no crash 250</li><li>Higher levels multiply your score. Spend points on faster cars in the Garage.</li><li>Stars: 3 for winning with at most one crash, 2 for winning, 1 for the podium.</li></ul>
       <div class="bar end"><button data-go="title">Back</button></div></div>`);
   }
@@ -1462,9 +1468,13 @@ function lobbyRedraw() {
 function lobbyMsg(ev, pl) {
   if (ev === 'sync') lobbyRefresh();
   else if (ev === 'go') { if (lob.st && pl.race_no > lob.lastRace && (mode === 'menu' || (race && race.mp && race.state === 'results'))) mpStart(pl); }
-  else if (ev === 'pos' || ev === 'fin' || ev === 'quit') {
+  else if (ev === 'pos' || ev === 'fin' || ev === 'quit' || ev === 'horn') {
     const R = race; if (!R || !R.mp || pl.r !== R.mp.race_no) return;
     const x = R.peers.find(q => q.id === pl.u); if (!x) return;
+    if (ev === 'horn') { // a friend honked: play their horn (one honk a second per friend at most)
+      const now = performance.now(); if (now - (x.hornAt || 0) < 1000 || mode !== 'race') return; x.hornAt = now;
+      Snd.horn(HORNS.some(h => h.id === pl.h) ? pl.h : 'classic'); popup('📯 ' + x.name + ' honked!'); return;
+    }
     if (ev === 'quit') { x.left = true; mpStandings(); return; }
     if (ev === 'fin') { x.fin = clamp(+pl.t || 0, 1, 3600); mpStandings(); return; }
     if (!x.m && pl.c) { // first message: build their car in their own colours, see-through like a ghost
@@ -1960,7 +1970,7 @@ addEventListener('keydown', e => {
 addEventListener('keyup', e => { const k = e.key; if (k === 'ArrowDown' || k === 's' || k === 'S') input.brake = false; });
 $('#view').addEventListener('pointerdown', e => { if (mode !== 'race') return; steer(e.clientX < innerWidth / 2 ? -1 : 1); });
 const hold = (id, on, off) => { const b = $(id); b.addEventListener('pointerdown', e => { e.preventDefault(); e.stopPropagation(); on(); }); if (off) for (const ev of ['pointerup', 'pointercancel', 'pointerleave']) b.addEventListener(ev, off); };
-hold('#tt', () => pushToPass()); hold('#th', () => honk()); hold('#tl', () => steer(-1)); hold('#tr', () => steer(1)); hold('#tb', () => { input.brake = true; }, () => { input.brake = false; });
+hold('#tt', () => pushToPass()); hold('#horn', () => honk()); hold('#tl', () => steer(-1)); hold('#tr', () => steer(1)); hold('#tb', () => { input.brake = true; }, () => { input.brake = false; });
 $('#pause').addEventListener('click', () => pauseGame());
 document.addEventListener('visibilitychange', () => { if (document.hidden) pauseGame(); });
 addEventListener('blur', () => { input.brake = false; });
