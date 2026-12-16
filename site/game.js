@@ -1,4 +1,4 @@
-/* Turbo Lanes: a 3-lane 3D arcade racer. Three.js r149 (UMD). */
+/* Track Titans: a 3-lane 3D arcade racer. Three.js r149 (UMD). */
 (() => {
 'use strict';
 const T = THREE;
@@ -555,7 +555,7 @@ function buildWorld(c) {
   const line = new T.Mesh(new T.PlaneGeometry(2 * HALF, 2.4), ownMat(new T.MeshLambertMaterial({ map: new T.CanvasTexture(cc) })));
   line.rotation.x = -Math.PI / 2; line.position.y = .05; gate.add(line);
   const bc = document.createElement('canvas'); bc.width = 512; bc.height = 64; const bx = bc.getContext('2d');
-  bx.fillStyle = '#e8261c'; bx.fillRect(0, 0, 512, 64); bx.fillStyle = '#fff'; bx.font = 'bold 40px "Russo One", sans-serif'; bx.textAlign = 'center'; bx.textBaseline = 'middle'; bx.fillText('TURBO  LANES', 256, 34);
+  bx.fillStyle = '#e8261c'; bx.fillRect(0, 0, 512, 64); bx.fillStyle = '#fff'; bx.font = 'bold 40px "Russo One", sans-serif'; bx.textAlign = 'center'; bx.textBaseline = 'middle'; bx.fillText('TRACK  TITANS', 256, 34);
   for (let x = 0; x < 6; x++) for (let y = 0; y < 8; y++) { bx.fillStyle = (x + y) % 2 ? '#111' : '#fff'; bx.fillRect(x * 8, y * 8, 8, 8); bx.fillRect(464 + x * 8, y * 8, 8, 8); }
   const banner = new T.Mesh(new T.PlaneGeometry(2 * HALF + 3, 2.2), ownMat(new T.MeshBasicMaterial({ map: new T.CanvasTexture(bc), side: T.DoubleSide })));
   banner.position.set(0, 8.2, 0); banner.rotation.y = Math.PI; gate.add(banner);
@@ -1274,7 +1274,7 @@ function show(screen) {
   view.lastScreen = mode === 'menu' ? view.screen : null; view.screen = screen; mode = 'menu'; race = null; $('#hud').hidden = true; $('#touch').hidden = true; hideMsg(); Snd.engineOff();
   if (screen === 'title') {
     setMenuScene(save.circuit, save.car, 'orbit');
-    ui(`<div class="title"><h1>Turbo<br><span>Lanes</span></h1><div class="flag"></div>${walletHtml()}<br>
+    ui(`<div class="title"><h1>Track<br><span>Titans</span></h1><div class="flag"></div>${walletHtml()}<br>
       <button class="go big" data-go="modes">Race</button>
       <div class="bar"><button data-go="garage">Garage</button><button data-go="board">Leaderboard</button><button data-go="help">How to play</button></div>
       ${accountRow()}

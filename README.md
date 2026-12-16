@@ -1,4 +1,4 @@
-# Turbo Lanes
+# Track Titans
 
 A low-poly 3D lane-racing game for the browser, built with Three.js. Pick a car and a circuit, race three rivals over hills and curves, switch lanes to dodge obstacles, and grab coins and power-ups.
 
