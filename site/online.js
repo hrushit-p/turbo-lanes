@@ -1,4 +1,4 @@
-// Turbo Lanes online features: accounts, friends, cloud saves and the friends leaderboard.
+// Track Titans online features: accounts, friends, cloud saves and the friends leaderboard.
 // Uses Supabase (see supabase/migrations). If config.js has no Supabase keys, or the network is down,
 // the game simply runs in guest mode with saves kept in this browser.
 //
